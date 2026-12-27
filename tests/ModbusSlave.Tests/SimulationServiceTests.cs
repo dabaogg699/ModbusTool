@@ -60,12 +60,18 @@ public sealed class SimulationServiceTests
     public async Task RawFramesAreSentToEveryConnectedTcpClient()
     {
         await using SlaveService slave = new(new SlaveStationManager([1]));
-        using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(5));
+        using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(10));
         await slave.StartTcpAsync(IPAddress.Loopback, 0, timeout.Token);
         using TcpClient first = new();
         using TcpClient second = new();
         await first.ConnectAsync(IPAddress.Loopback, slave.TcpEndPoint!.Port, timeout.Token);
         await second.ConnectAsync(IPAddress.Loopback, slave.TcpEndPoint!.Port, timeout.Token);
+        // 等待服务端接受并登记两个连接后再发送原始帧，避免慢速 runner 上发送早于连接入表导致读超时。
+        while (slave.TcpConnections.Count < 2)
+        {
+            await Task.Delay(20, timeout.Token);
+        }
+
         byte[] frame = [0x01, 0x03, 0x00, 0x00, 0x00, 0x01, 0x84, 0x0A];
 
         int sentCount = await slave.SendRawAsync(frame, cancellationToken: timeout.Token);
