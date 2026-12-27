@@ -66,3 +66,19 @@ v1.2.1 全面功能测试与质量验证 — 原始观测记录（2026-12-27）
 - docs/dev/g12-acceptance.md：F1/F2/F5 修复后 T1/T2/T6/T8 未重新执行。
 - docs/dev/compatibility.md：Win7 SP1、Win10 22H2 实机项为“待目标机验证”；RTU 串口通信依赖硬件。
 - 本轮未重打 publish/（当前仍是 2026-12-20 的 1.1.10 旧产物），未执行安装包安装/卸载复测。
+
+五、修订后复测记录（2026-12-27 晚）
+- 基线提交：7125f26（chore/CI）、a3de18f（docs/验收证据）、5a3ecf7（G12–G14 基线）；git push 因 curl 56 Connection was reset 失败，gh 未登录，CI 未运行。
+- 环境纠正：Inno Setup 6.7.4 位于 %LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe；publish.ps1 探测成功；7-Zip 可用，重打产物同时生成 .zip 与 .7z。
+- 修复后构建/测试：双目标 Release 0 警告 0 错误；346 项通过（每目标 173：Core 77、Master 45、Slave 33、Update 18）。
+- Q-01 实测：slave-config.json 写 "not-json" → 启动从站无弹窗，主窗口状态栏“从站配置损坏，已备份为 slave-config.json.corrupt-20261227153628765，已恢复默认配置。”；备份位于 %APPDATA%\ModbusTool\backups；退出后 slave-config.json 已重写为有效 JSON。
+- Q-02 实测：last.mbwork 写非法内容 → 启动主站正常，日志 Warning 含“原文件已备份为 ...\backups\last.mbwork.corrupt-20261227153638661，已改用内置默认模板”。
+- Q-08 实测：update-settings.json 写 "garbage!!!" → 启动无崩溃，备份 update-settings.json.corrupt-20261227153647690，文件被原子重写为默认 JSON，日志含 Warning。
+- Q-07 实测：data.bin 截断为 17 字节 → 备份 data.bin.corrupt-20261227153656699（本地时间 15:36:56），日志 Warning 含站号 1 校验失败与备份路径。
+- 产物重打：publish.ps1 -Installer -NoRegister 产出 Setup×2、Portable（net8/net6 × fd/sc × zip/7z）、Source.zip、update-manifest.json、SHA256SUMS.txt、RELEASE-COPY.txt，共 12 个交付物。
+- 产物校验：scripts/verify-release.ps1 -Version 1.2.1 → 2494 项检查、0 失败（首次运行暴露 RELEASE-COPY 只推荐 .7z 的预期差异，已修正脚本后通过）。
+- 安装/卸载复测（Q-20）：
+  - 首次（仅 CloseApplications=yes）：安装 Setup-net8 到临时目录成功；启动已安装 ModbusSlave.exe 后静默卸载：卸载退出码 0、注册表键删除，但从站进程仍存活，目录残留 7 个 DLL/EXE（ModbusCore.dll、ModbusSlave.Core.dll、ModbusSlave.dll、ModbusSlave.exe、ModbusTool.dll、ModbusTool.Update.dll、System.IO.Ports.dll）；卸载日志无任何关闭应用记录（Inno CloseApplications 不覆盖卸载阶段）。
+  - 修复：installer/ModbusTool.iss 新增 [UninstallRun] 在卸载前用 PowerShell 结束安装目录下的 ModbusMaster/ModbusSlave；首次编译因 Inno 不转义 `}}` 导致 PowerShell 语法错误（日志可见 exit 1），改为单 `}` 后复测：卸载退出码 0，运行中从站进程被关闭，安装目录文件数 0，卸载注册表键不存在。
+  - 安装版 ProductVersion 实测 1.2.1+5a3ecf7…（基线提交），说明脏工作树构建时 sha 不指向修复提交；最终发版需提交后重打。
+- 未完成：git push/CI、v1.2.1 prerelease 上传、U3/U4 实测、version.json.released 登记（均受网络/认证阻塞）。
