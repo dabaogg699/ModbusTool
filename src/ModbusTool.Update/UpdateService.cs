@@ -12,13 +12,17 @@ public sealed class UpdateService : IDisposable
     private const int MaximumManifestBytes = 1024 * 1024;
     private const int MaximumRedirects = 5;
     private readonly HttpClient _httpClient;
+    private readonly string _updatesRootDirectory;
 
-    public UpdateService(HttpMessageHandler? messageHandler = null)
+    public UpdateService(HttpMessageHandler? messageHandler = null, string? updatesRootDirectory = null)
     {
         _httpClient = new HttpClient(messageHandler ?? new HttpClientHandler { AllowAutoRedirect = false })
         {
             Timeout = TimeSpan.FromSeconds(30)
         };
+        _updatesRootDirectory = string.IsNullOrWhiteSpace(updatesRootDirectory)
+            ? Path.Combine(Path.GetTempPath(), "ModbusTool", "updates")
+            : Path.GetFullPath(updatesRootDirectory);
     }
 
     public async Task<UpdateCheckResult> CheckAsync(
@@ -96,9 +100,7 @@ public sealed class UpdateService : IDisposable
         }
 
         string workDirectory = Path.Combine(
-            Path.GetTempPath(),
-            "ModbusTool",
-            "updates",
+            _updatesRootDirectory,
             $"{DateTime.UtcNow:yyyyMMddHHmmss}-{Guid.NewGuid():N}");
         string sourceDirectory = Path.Combine(workDirectory, "source");
         string packagePath = Path.Combine(workDirectory, "update.zip");

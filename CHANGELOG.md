@@ -47,7 +47,7 @@
 - 主站语义非法后的退出覆盖保护标志改为可复位（`LastWorkspaceSaveGate`）：显式保存成功、重新加载有效工作区或重置默认模板后恢复退出自动保存，避免后续修改在退出时丢失。
 - 从站语义非法时启动增加中文模态提示；`SlaveConfigurationManager` 记录加载校验失败并阻止保存，避免临时默认配置覆盖原文件（新增测试锁定原文件字节不变）。
 - 更新通道兼容 ARM64：ARM64 机器通过 x64 模拟复用 `win-x64`/`win-x64-net6`；移除未发布的 x86 分支；Setup 补充 `VersionInfoVersion`（FileVersion）；README/构建文档明确当前仅“检查提醒 + 打开 Releases”，`UpdateService.PrepareAsync`/`ModbusTool.Updater` 为预留未接线能力，并标注客户端通道与手动下载资产。
-- 修复 `TcpTransport.StartReceiving` 并发缺陷：后台接收任务改为在锁内捕获局部变量，避免 `CloseAsync` 先清空字段导致偶发 `NullReferenceException`；修复日志切日测试对 +08:00 时区的硬编码依赖（改用本机时区偏移），避免 UTC CI 误报；主站手动命令插队测试改为 30 秒轮询间隔消除慢速 runner 时序抖动；从站 `RawFramesAreSentToEveryConnectedTcpClient` 等待两个 TCP 连接登记后再发送并放宽超时，避免慢速 runner 读超时；CI 测试失败时从 TRX 输出失败用例与堆栈注解便于诊断。
+- 修复 `TcpTransport.StartReceiving` 并发缺陷：后台接收任务改为在锁内捕获局部变量，避免 `CloseAsync` 先清空字段导致偶发 `NullReferenceException`；修复日志切日测试对 +08:00 时区的硬编码依赖（改用本机时区偏移），避免 UTC CI 误报；主站手动命令插队测试改为 30 秒轮询间隔消除慢速 runner 时序抖动；从站 `RawFramesAreSentToEveryConnectedTcpClient` 等待两个 TCP 连接登记后再发送并放宽超时，避免慢速 runner 读超时；`UpdateService` 支持注入独立临时更新根目录，`PrepareFailureCleansTemporaryDirectory` 不再与并行测试/TFM 共享 `%TEMP%\ModbusTool\updates` 导致误判残留；CI 测试失败时从 TRX 输出失败用例与堆栈注解便于诊断。
 - 原有 8 项/目标：错误码引导表（全部异常码 + 超时/CRC/拒连/链路/串口占用）、更新失败路径可读提示（404、断网、证书错误）、SHA256 不一致提示、准备失败清理临时目录、更新设置默认 HTTPS 清单地址与自动检查默认关闭。
 
 ## [1.2.0] - 2026-12-20

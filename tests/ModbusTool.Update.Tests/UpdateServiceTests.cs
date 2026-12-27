@@ -266,20 +266,28 @@ public sealed class UpdateServiceTests
     public async Task PrepareFailureCleansTemporaryDirectory()
     {
         byte[] package = CreatePackage();
-        using UpdateService service = new(new FakeHandler(_ => ByteResponse(package)));
-        string updatesRoot = Path.Combine(Path.GetTempPath(), "ModbusTool", "updates");
-        HashSet<string> before = Directory.Exists(updatesRoot)
-            ? Directory.GetDirectories(updatesRoot).Select(Path.GetFileName).OfType<string>().ToHashSet()
-            : [];
+        // 使用独立临时根目录，避免与并行运行的测试/TFM 共享 %TEMP%\ModbusTool\updates 互相误判残留。
+        string updatesRoot = Path.Combine(Path.GetTempPath(), "ModbusTool", "updates-test-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            using UpdateService service = new(new FakeHandler(_ => ByteResponse(package)), updatesRoot);
 
-        await Assert.ThrowsAsync<InvalidDataException>(() => service.PrepareAsync(
-            CreateCheckResult(package, new string('0', 64)),
-            new UpdateSettings()));
+            await Assert.ThrowsAsync<InvalidDataException>(() => service.PrepareAsync(
+                CreateCheckResult(package, new string('0', 64)),
+                new UpdateSettings()));
 
-        string[] after = Directory.Exists(updatesRoot)
-            ? Directory.GetDirectories(updatesRoot).Select(Path.GetFileName).OfType<string>().Where(name => !before.Contains(name)).ToArray()
-            : [];
-        Assert.Empty(after);
+            string[] remaining = Directory.Exists(updatesRoot)
+                ? Directory.GetDirectories(updatesRoot)
+                : [];
+            Assert.Empty(remaining);
+        }
+        finally
+        {
+            if (Directory.Exists(updatesRoot))
+            {
+                Directory.Delete(updatesRoot, recursive: true);
+            }
+        }
     }
 
     [Fact]
