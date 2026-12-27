@@ -82,7 +82,39 @@ jobs:
         run: dotnet build ModbusTool.sln -c Release --no-restore
 
       - name: Test
-        run: dotnet test ModbusTool.sln -c Release --no-build --logger "trx" --results-directory TestResults
+        shell: pwsh
+        run: |
+          dotnet test ModbusTool.sln -c Release --no-build --logger "trx" --results-directory TestResults
+          $exitCode = $LASTEXITCODE
+          if ($exitCode -ne 0) {
+            $failed = @()
+            if (Test-Path TestResults) {
+              Get-ChildItem TestResults -Filter *.trx | ForEach-Object {
+                try {
+                  [xml]$trx = Get-Content $_.FullName -Raw -Encoding UTF8
+                  $ns = New-Object System.Xml.XmlNamespaceManager($trx.NameTable)
+                  $ns.AddNamespace('t', 'http://microsoft.com/schemas/VisualStudio/TeamTest/2010')
+                  foreach ($result in $trx.SelectNodes('//t:UnitTestResult[@outcome="Failed"]', $ns)) {
+                    $message = ''
+                    $node = $result.SelectSingleNode('.//t:Message', $ns)
+                    if ($null -ne $node) { $message = $node.InnerText }
+                    $failed += "$($result.testName): $message"
+                  }
+                } catch {
+                  $failed += "解析 $($_.Name) 失败：$($_.Exception.Message)"
+                }
+              }
+            }
+            if ($failed.Count -eq 0) {
+              Write-Host "::error title=dotnet test failed::dotnet test 退出码 $exitCode，未从 TRX 解析到失败用例"
+            }
+            foreach ($item in $failed) {
+              $line = $item -replace "`r?`n", ' | '
+              if ($line.Length -gt 600) { $line = $line.Substring(0, 600) }
+              Write-Host "::error title=Test failed::$line"
+            }
+          }
+          exit $exitCode
 
       - name: Upload test results
         if: always()
