@@ -90,18 +90,22 @@ jobs:
             $failed = @()
             if (Test-Path TestResults) {
               Get-ChildItem TestResults -Filter *.trx | ForEach-Object {
+                $file = $_
                 try {
-                  [xml]$trx = Get-Content $_.FullName -Raw -Encoding UTF8
+                  [xml]$trx = Get-Content -LiteralPath $file.FullName -Raw -Encoding UTF8
                   $ns = New-Object System.Xml.XmlNamespaceManager($trx.NameTable)
                   $ns.AddNamespace('t', 'http://microsoft.com/schemas/VisualStudio/TeamTest/2010')
                   foreach ($result in $trx.SelectNodes('//t:UnitTestResult[@outcome="Failed"]', $ns)) {
                     $message = ''
                     $node = $result.SelectSingleNode('.//t:Message', $ns)
                     if ($null -ne $node) { $message = $node.InnerText }
-                    $failed += "$($result.testName): $message"
+                    $stack = ''
+                    $stackNode = $result.SelectSingleNode('.//t:StackTrace', $ns)
+                    if ($null -ne $stackNode) { $stack = $stackNode.InnerText }
+                    $failed += "$($result.testName): $message || STACK: $stack"
                   }
                 } catch {
-                  $failed += "解析 $($_.Name) 失败：$($_.Exception.Message)"
+                  $failed += "解析 $($file.Name) 失败：$($_.Exception.Message)"
                 }
               }
             }

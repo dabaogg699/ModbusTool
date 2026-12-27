@@ -64,7 +64,9 @@ public sealed class RollingFileLogServiceTests
         string directory = CreateTemporaryDirectory();
         try
         {
-            DateTimeOffset first = new(2026, 11, 16, 23, 59, 59, TimeSpan.FromHours(8));
+            // 日志按 Timestamp.LocalDateTime 切日，必须使用本机时区偏移，避免在 UTC 运行环境（如 CI）两天落到同一文件。
+            TimeSpan localOffset = TimeZoneInfo.Local.GetUtcOffset(new DateTime(2026, 11, 16, 23, 59, 59));
+            DateTimeOffset first = new(2026, 11, 16, 23, 59, 59, localOffset);
             DateTimeOffset second = first.AddMinutes(2);
             await using (RollingFileLogService service = new(directory, "Slave"))
             {
