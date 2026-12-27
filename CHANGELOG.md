@@ -22,6 +22,7 @@
 - 更新下载校验由 MD5 改为 SHA256（64 位十六进制）；检查/下载失败统一追加“可能原因 + 建议动作”（断网、证书校验失败、HTTP 404/403/5xx、超时）；下载、校验或解压失败会清理本次临时目录，避免 `%TEMP%\ModbusTool\updates` 残留。
 - 统一配置损坏安全加载管线（`SafeConfigLoader`）：`slave-config.json`、`last.mbwork`、`update-settings.json`、`data.bin` 损坏时统一备份到 `%APPDATA%\ModbusTool\backups\<文件名>.corrupt-<本地时间戳>`、写 Warning 日志并回退默认值，有效配置随即原子写回，避免损坏文件被覆盖或每次启动重复报错。
 - 新增 `scripts/verify-release.ps1` 发布产物一键校验：重算全部产物哈希并比对 `SHA256SUMS.txt`、`update-manifest.json`、`RELEASE-COPY.txt` 与 `Source.zip` 内容（禁止 `.workbuddy`/`.box-agent`/`publish`/`bin`/`obj` 等混入）。
+- 发布脚本显式传入 `-p:SourceRevisionId=<git HEAD>`，确保增量构建后安装版 `ProductVersion` 内嵌提交号仍与当前提交一致。
 
 ### 修复
 

@@ -148,6 +148,18 @@ $staging = Join-Path $output ".staging"
 $buildTime = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
 $utf8 = New-Object Text.UTF8Encoding($false)
 
+# Q-26：显式把当前 git HEAD 作为 SourceRevisionId 传入构建，避免增量构建沿用上一次的旧提交号。
+$sourceRevision = ""
+try {
+    $revisionOutput = & git -C $root rev-parse HEAD 2>$null
+    if ($LASTEXITCODE -eq 0 -and $null -ne $revisionOutput) {
+        $sourceRevision = ($revisionOutput | Select-Object -First 1).ToString().Trim()
+    }
+}
+catch {
+    $sourceRevision = ""
+}
+
 # 产物命名规范（G13 起）：
 #   安装版  Setup：<根>\Setup\ModbusTool-v<版本>-Setup-<tfm>.exe（仅框架依赖）
 #   免安装  Portable：<根>\Portable\ModbusTool-v<版本>-Portable-<tfm>-fd|sc.<zip|7z>
@@ -282,9 +294,13 @@ function Invoke-AppPublish {
         "-p:DebugType=None",
         "-p:DebugSymbols=false",
         "-p:Version=$Version",
-        "-p:BuildTime=$buildTime",
-        "-o", $AppDirectory
+        "-p:BuildTime=$buildTime"
     )
+    if (-not [string]::IsNullOrWhiteSpace($sourceRevision)) {
+        $arguments += "-p:SourceRevisionId=$sourceRevision"
+    }
+
+    $arguments += @("-o", $AppDirectory)
 
     & $DotnetPath @arguments
     if ($LASTEXITCODE -ne 0) {
