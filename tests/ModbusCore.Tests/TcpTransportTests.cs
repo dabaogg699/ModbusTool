@@ -89,6 +89,32 @@ public sealed class TcpTransportTests
     }
 
     [Fact]
+    public async Task CloseImmediatelyAfterConnectDoesNotThrow()
+    {
+        TcpListener listener = new(IPAddress.Loopback, 0);
+        listener.Start();
+        try
+        {
+            Task<TcpClient> acceptTask = listener.AcceptTcpClientAsync();
+            await using TcpTransport transport = new();
+            using CancellationTokenSource timeout = new(TestTimeout);
+            await transport.ConnectAsync(
+                IPAddress.Loopback.ToString(),
+                ((IPEndPoint)listener.LocalEndpoint).Port,
+                timeout.Token);
+            using TcpClient serverClient = await acceptTask.WaitAsync(timeout.Token);
+
+            // 连接后立即关闭：接收任务可能尚未真正开始执行，不得因字段被清空而抛出 NullReferenceException。
+            await transport.CloseAsync();
+            Assert.False(transport.IsOpen);
+        }
+        finally
+        {
+            listener.Stop();
+        }
+    }
+
+    [Fact]
     public async Task CancelledConnectDoesNotLeaveClientOpen()
     {
         await using TcpTransport transport = new();

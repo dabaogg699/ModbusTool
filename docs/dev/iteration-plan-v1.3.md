@@ -1,7 +1,7 @@
 # ModbusTool 后续阶段迭代规划（2026-12-27 修订版 v2）
 
 - 依据：`docs/dev/v1.2.1-quality-report.md`（含 §9–§14 增量修订）、`docs/ModbusTool优化计划评审与迭代摘要.md`（G15–G17）、`docs/dev/update-signing-design.md`
-- 当前基线：`version.json.current = 1.2.1`（两阶段发布提交已预登记 `released`，尚未打 tag/上传）；本地提交至发布提交；双目标测试 **356 项通过（每目标 178）**；`publish/` 在干净发布提交上重打并通过增强 `verify-release.ps1` 与 `test-verify-release.ps1` 变异测试（详见质量报告 §15）。
+- 当前基线：`version.json.current = 1.2.1`（两阶段发布提交已预登记 `released`，尚未打 tag/上传）；本地提交至发布提交；双目标测试 **358 项通过（每目标 179）**；`publish/` 在干净发布提交上重打并通过增强 `verify-release.ps1` 与 `test-verify-release.ps1` 变异测试（详见质量报告 §15）。
 - 节奏原则：A/B 合并为“收口 + 热修”窗口；C 拆 C1/C2 两个可独立发布批次；C 之后按门禁顺延、不按日历硬赶；每批次必须走完固定验收门禁。
 
 ## 1. 优先级排序
@@ -9,7 +9,7 @@
 | 优先级 | 事项 | 来源 | 目标批次 | 状态 / 理由 |
 |---|---|---|---|---|
 | P0-1 | 推送本地提交并确认双目标 CI 绿；按 prerelease 顺序完成 U3/U4（net8+net6）与安装卸载；转正式并打 tag | Q-18/Q-26 | v1.2.1 收口 | 本地发布提交/预登记/重打/校验已完成；**当前网络写请求被重置且 `gh` 未登录，push/上传受阻** |
-| P0-2 | 配置损坏安全加载统一管线 + 校验左移 + 语义异常分离（Q-01～Q-05、Q-07、Q-08、Q-13、Q-15、Q-19、Q-20；独立核验问题见质量报告 §15） | 质量报告/增量评审 | v1.2.1 | **已完成并复测**：SafeConfigLoader/ConfigValidationException、AtomicFile、356 项测试、安装器卸载优雅关闭与双变体互斥 |
+| P0-2 | 配置损坏安全加载统一管线 + 校验左移 + 语义异常分离（Q-01～Q-05、Q-07、Q-08、Q-13、Q-15、Q-19、Q-20；独立核验问题见质量报告 §15） | 质量报告/增量评审 | v1.2.1 | **已完成并复测**：SafeConfigLoader/ConfigValidationException、AtomicFile、358 项测试、安装器卸载优雅关闭与双变体互斥、TcpTransport 并发修复 |
 | P0-3 | 产物校验与发布 SOP：`verify-release.ps1`（PS5.1 兼容 + 产物=提交硬检查）、变异测试、`RELEASE-COPY` 上传资产清单、两阶段发布 | Q-26 | v1.2.1 | 脚本已完成并通过变异测试；SOP 见 §4 |
 | P0-4 | 崩溃兜底（Q-21）：同步 Flush → 中文对话框 → 可选 minidump | 增量评审 | v1.2.2 | 硬崩溃丢最后日志、无用户提示 |
 | P0-5 | 从站 `data.bin` 滚动备份（Q-24） | 增量评审 | v1.2.2 | 断电/损坏丢全部寄存器现值 |
@@ -33,7 +33,7 @@
 ### 阶段 A+B：收口 + 热修（v1.2.1 → v1.2.2，2026-12-28 ～ 2027-01-10）
 - **v1.2.1 收口**：两阶段发布提交（预登记 released + CHANGELOG 日期）→ 推送 → CI 绿 → 干净提交上 `publish.ps1 -Installer`（默认仅 zip）→ `verify-release.ps1` + `test-verify-release.ps1` → 上传 prerelease（按 `RELEASE-COPY.txt` 上传资产清单）→ 实测 net8 与 net6 两套 U3/U4 与安装/卸载/双变体互斥 → 转 latest 并打 tag → 合并 1.1.10/1.2.0/1.2.1 累积 Release Notes。
 - **v1.2.2 热修**：Q-21 崩溃兜底、Q-24 `data.bin` 带校验滚动备份、Q-06 从站错误引导、Q-25 时间收口、Q-09～Q-16 低项；多实例 Mutex、`backups/` 轮转、CSV GBK 兼容与公式注入防护、日志丢弃计数出口、App 层纯函数抽取测试；USB-485 排查清单进帮助；`qa-smoke.ps1` 与浸泡脚本落地并跑完 W7 2h；G12 T1/T2/T6 复验；Win10/高 DPI（125%/150%）实机截图归档。
-- 验收：356+ 新增测试全绿；双目标 0 警告 0 错误；U1–U8 全 PASS（含 prerelease 实测）；安装/卸载/升级干净且双变体互斥；W7 2h 无单调增长；`verify-release.ps1` 0 失败且变异测试全拦截；CI 绿。
+- 验收：358+ 新增测试全绿；双目标 0 警告 0 错误；U1–U8 全 PASS（含 prerelease 实测）；安装/卸载/升级干净且双变体互斥；W7 2h 无单调增长；`verify-release.ps1` 0 失败且变异测试全拦截；CI 绿。
 
 ### 阶段 C1：v1.3.0 多会话收口 + 安全前置
 - 多会话四件套：克隆工作区时重映射 `PointId` 与 `TrendSeriesStyles`（Q-11）；主题选择持久化；全会话布局/列宽保存；串口租约加锁与跨会话冲突提示。

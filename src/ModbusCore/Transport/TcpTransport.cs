@@ -181,10 +181,11 @@ public sealed class TcpTransport : IModbusTransport
 
             if (_receiveTask is null)
             {
-                _receiveTask = Task.Run(() => ReceiveLoopAsync(
-                    _client,
-                    _stream,
-                    _receiveCancellation.Token));
+                // 在锁内捕获局部变量，避免 CloseAsync 先清空字段后后台任务读取到 null（CI 偶发 NRE）。
+                TcpClient client = _client;
+                NetworkStream stream = _stream;
+                CancellationToken token = _receiveCancellation.Token;
+                _receiveTask = Task.Run(() => ReceiveLoopAsync(client, stream, token));
             }
         }
     }

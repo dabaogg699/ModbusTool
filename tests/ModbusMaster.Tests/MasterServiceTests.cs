@@ -70,8 +70,8 @@ public sealed class MasterServiceTests
             new TcpMasterFrameCodec(),
             transport.OpenAsync,
             FastOptions(retryCount: 0));
-        PollSchedule firstPoll = CreatePollSchedule();
-        PollSchedule secondPoll = CreatePollSchedule();
+        PollSchedule firstPoll = CreatePollSchedule(interval: TimeSpan.FromSeconds(30));
+        PollSchedule secondPoll = CreatePollSchedule(interval: TimeSpan.FromSeconds(30));
         service.ConfigurePolling([firstPoll, secondPoll]);
         ConcurrentQueue<string> completionOrder = new();
         TaskCompletionSource allCompleted = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -236,7 +236,7 @@ public sealed class MasterServiceTests
         return ModbusRequest.CreateRead(ModbusFunction.ReadHoldingRegisters, 0, 1);
     }
 
-    private static PollSchedule CreatePollSchedule(MasterDataPoint? point = null)
+    private static PollSchedule CreatePollSchedule(MasterDataPoint? point = null, TimeSpan? interval = null)
     {
         MasterReadBlock block = new()
         {
@@ -251,7 +251,7 @@ public sealed class MasterServiceTests
             BlockId = block.Id,
             UnitId = 1,
             Request = ReadRequest(),
-            Interval = TimeSpan.FromMilliseconds(10),
+            Interval = interval ?? TimeSpan.FromMilliseconds(10),
             Block = block,
             ResponseTimeout = TimeSpan.FromMilliseconds(100),
             RetryCount = 0

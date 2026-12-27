@@ -85,7 +85,8 @@ v1.2.1 全面功能测试与质量验证 — 原始观测记录（2026-12-27）
 
 六、独立核验整改（2026-12-27 第二轮，质量报告 §15）
 - 基线：上一轮最终提交 b5046b7（工作区干净，7 个本地 commit）；本轮在其上整改。
-- 自动化：双目标 Release 0 警告 0 错误；测试 356 项通过（每目标 178：Core 78、Master 47、Slave 33、Update 20；本轮 +5/目标）。
+- 自动化：双目标 Release 0 警告 0 错误；测试 358 项通过（每目标 179：Core 79、Master 47、Slave 33、Update 20；本轮 +6/目标）。
+- CI 首跑发现并修复：日志切日测试硬编码 +08:00（UTC runner 误报）改为本机时区偏移；TcpTransport.StartReceiving 后台任务闭包延迟读取被 CloseAsync 清空的字段导致偶发 NRE（真实并发缺陷）改为锁内捕获局部变量并新增 CloseImmediatelyAfterConnectDoesNotThrow；MasterServiceTests 手动插队用例轮询间隔 10ms 在慢速 runner 产生额外周期，改为 30s 保证确定性；CI 失败时从 TRX 输出用例与堆栈注解。
 - verify-release.ps1：另存 UTF-8 with BOM，Windows PowerShell 5.1 与 pwsh 7 AST 解析均 0 错误；新增工作区干净、version.json.released 预登记、Setup/Portable 内主程序 ProductVersion=<版本>+<HEAD>、Source.zip 与 HEAD 已跟踪文件（除 docs/archive 与 version.json）清单/哈希一致、manifest 通道指向、SUMS/RELEASE-COPY/上传集合一致检查；新增 -SkipGitChecks。
 - 新增 scripts/test-verify-release.ps1：在临时副本上先验证基线通过，再注入 7 项变异（篡改哈希、删除产物、改清单版本、移除 win-x64-net6 通道、Source.zip 注入禁止文件、篡改 Source.zip 内已跟踪文件、根目录多余文件），均须失败；以 Windows PowerShell 5.1 执行 verify 脚本。
 - net6 更新通道：UpdateService.GetRuntimeIdentifier() 按 #if NET6_0 返回 win-<arch>-net6；新增 TFM 通道选择与缺失通道测试（2 项/目标）；publish 生成清单时 net8 缺失回退 Portable-net8-fd.zip，net6 缺失回退 Portable-net6-fd.zip。
