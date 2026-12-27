@@ -33,6 +33,9 @@ public static class AppDataPathHelper
     /// <summary>运行日志与报文落盘目录。</summary>
     public static string LogsFolder => Path.Combine(Root, "logs");
 
+    /// <summary>损坏配置备份目录（slave-config.json、last.mbwork、update-settings.json 等）。</summary>
+    public static string BackupsFolder => Path.Combine(Root, "backups");
+
     /// <summary>上次退出时的工作区快照。</summary>
     public static string LastWorkspaceFile => Path.Combine(WorkspacesFolder, "last.mbwork");
 
@@ -48,6 +51,7 @@ public static class AppDataPathHelper
             Directory.CreateDirectory(WorkspacesFolder);
             Directory.CreateDirectory(RuntimeCacheFolder);
             Directory.CreateDirectory(LogsFolder);
+            Directory.CreateDirectory(BackupsFolder);
             return true;
         }
         catch (Exception)

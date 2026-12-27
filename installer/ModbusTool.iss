@@ -100,6 +100,10 @@ Root: HKA; Subkey: "Software\Classes\ModbusTool.Workspace\shell\open\command"; V
 Filename: "{app}\ModbusMaster.exe"; Description: "启动 ModbusMaster"; Flags: nowait postinstall skipifsilent
 Filename: "{app}\ModbusSlave.exe"; Description: "启动 ModbusSlave"; Flags: nowait postinstall skipifsilent unchecked
 
+[UninstallRun]
+; Inno 的 CloseApplications 只覆盖安装阶段；卸载前先结束安装目录下运行中的主从站实例，避免文件占用残留（Q-20）。
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Command ""Get-Process -Name ModbusMaster,ModbusSlave -ErrorAction SilentlyContinue | Where-Object {{ $_.Path -like '{app}\*' } | Stop-Process -Force"""; Flags: runhidden waituntilterminated; RunOnceId: "StopRunningInstances"
+
 [Code]
 var
   DownloadPage: string;

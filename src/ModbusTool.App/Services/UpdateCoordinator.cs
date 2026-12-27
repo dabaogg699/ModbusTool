@@ -38,24 +38,43 @@ public sealed class UpdateCoordinator : IDisposable
         }
     }
 
-    /// <summary>读取设置；文件缺失或损坏时回退默认值（启动自动检查关闭）。</summary>
+    /// <summary>
+    /// 读取设置；文件缺失时返回默认值，文件损坏时备份到 backups、写 Warning 日志并回退默认值，
+    /// 随后原子写回有效设置（启动自动检查关闭），避免每次启动重复失败。
+    /// </summary>
     public async Task<UpdateSettings> LoadSettingsAsync()
     {
-        try
+        SafeLoadResult<UpdateSettings> result = await SafeConfigLoader.LoadOrDefaultAsync(
+            SettingsFilePath,
+            (path, cancellationToken) => new ValueTask<UpdateSettings>(
+                UpdateSettings.LoadAsync(path, cancellationToken)),
+            () => new UpdateSettings(),
+            onRecovered: (path, exception, backup) =>
+            {
+                string backupText = backup is null ? "备份失败" : $"已备份为 {backup}";
+                App.Log.Write(ToolLogLevel.Warning, "更新",
+                    $"更新设置加载失败（{path}），{backupText}，已恢复默认设置：{exception.Message}", exception);
+            },
+            backupDirectory: AppDataPathHelper.BackupsFolder).ConfigureAwait(true);
+        if (result.Recovered)
         {
-            return await UpdateSettings.LoadAsync(SettingsFilePath).ConfigureAwait(true);
+            try
+            {
+                await SaveSettingsAsync(result.Value).ConfigureAwait(true);
+            }
+            catch (Exception exception)
+            {
+                App.Log.Write(ToolLogLevel.Warning, "更新", $"恢复默认更新设置写回失败：{exception.Message}", exception);
+            }
         }
-        catch (Exception exception) when (exception is InvalidDataException or IOException or UnauthorizedAccessException)
-        {
-            return new UpdateSettings();
-        }
+
+        return result.Value;
     }
 
     public async Task SaveSettingsAsync(UpdateSettings settings)
     {
         settings.Validate();
-        Directory.CreateDirectory(Path.GetDirectoryName(SettingsFilePath)!);
-        await File.WriteAllTextAsync(SettingsFilePath, JsonSerializer.Serialize(settings, SerializerOptions)).ConfigureAwait(true);
+        await AtomicFile.WriteAllTextAsync(SettingsFilePath, JsonSerializer.Serialize(settings, SerializerOptions)).ConfigureAwait(true);
     }
 
     public Task<UpdateCheckResult> CheckAsync(UpdateSettings settings, CancellationToken cancellationToken = default)

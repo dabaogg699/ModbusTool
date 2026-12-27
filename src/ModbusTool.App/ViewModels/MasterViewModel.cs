@@ -688,10 +688,23 @@ public sealed class MasterViewModel : ObservableObject, IAsyncDisposable
                 "当前读取块不是保持寄存器块；输入寄存器、线圈与离散输入均为只读，请切换到保持寄存器读取块再写入。");
         }
 
-        double rawValue = SelectedPoint.Scale == 0
-            ? engineeringValue
-            : (engineeringValue - SelectedPoint.Offset) / SelectedPoint.Scale;
-        ushort[] registers = RegisterConverter.Encode(rawValue, SelectedPoint.DataType, SelectedPoint.ByteOrder);
+        double rawValue;
+        ushort[] registers;
+        try
+        {
+            rawValue = RegisterConverter.ResolveRawWriteValue(
+                engineeringValue, SelectedPoint.Scale, SelectedPoint.Offset, SelectedPoint.DataType);
+            registers = RegisterConverter.Encode(rawValue, SelectedPoint.DataType, SelectedPoint.ByteOrder);
+        }
+        catch (InvalidDataException exception)
+        {
+            throw new InvalidOperationException($"写入失败：{exception.Message}", exception);
+        }
+        catch (OverflowException exception)
+        {
+            throw new InvalidOperationException(
+                $"写入失败：写入值 {engineeringValue:G8} 超出 {SelectedPoint.DataType} 可表示范围。", exception);
+        }
         ushort address = (ushort)(SelectedBlock.StartAddress + SelectedPoint.AddressOffset);
         ModbusRequest request = registers.Length == 1
             ? ModbusRequest.CreateWriteSingleRegister(address, registers[0])
@@ -2118,8 +2131,21 @@ public sealed class MasterViewModel : ObservableObject, IAsyncDisposable
         throw new InvalidDataException($"无法识别的字节序“{text}”。");
     }
 
-    private static double ParseOptionalDouble(string? text, double fallback) =>
-        string.IsNullOrWhiteSpace(text) ? fallback : ParseDouble(text);
+    private static double ParseOptionalDouble(string? text, double fallback)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return fallback;
+        }
+
+        double value = ParseDouble(text);
+        if (!double.IsFinite(value))
+        {
+            throw new InvalidDataException($"数值“{text}”必须是有限数值（不能为 NaN 或无穷大）。");
+        }
+
+        return value;
+    }
 
     private static bool ParseOptionalBool(string? text) =>
         !string.IsNullOrWhiteSpace(text) && bool.TryParse(text, out bool value) && value;

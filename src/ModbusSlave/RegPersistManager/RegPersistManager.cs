@@ -59,7 +59,8 @@ public sealed class RegPersistManager
         }
         catch (InvalidDataException) when (rebuildCorrupted)
         {
-            string backupPath = fullPath + $".corrupt-{DateTimeOffset.UtcNow:yyyyMMddHHmmssfff}";
+            // 备份文件名使用本地时间，与日志/现场截图时间轴一致（Q-07）。
+            string backupPath = fullPath + $".corrupt-{DateTime.Now:yyyyMMddHHmmssfff}";
             File.Move(fullPath, backupPath);
             store.Clear();
             await SaveAsync(fullPath, store, cancellationToken).ConfigureAwait(false);

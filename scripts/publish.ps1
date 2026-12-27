@@ -183,6 +183,11 @@ function Write-UpdateManifest {
         [Parameter(Mandatory = $true)][string]$Notes
     )
 
+    # Q-05：客户端清单解析仅支持 x.y.z 数字版本，预发布版本在生成清单时显式阻断。
+    if ($ReleaseVersion -match '-') {
+        throw "预发布版本 $ReleaseVersion 暂不支持生成 update-manifest.json：客户端清单解析仅支持 x.y.z 数字版本。请改用正式版本号，或先实现 SemVer 解析。"
+    }
+
     # 更新清单（G14）：程序内“检查更新”读取版本与下载提示，不自动下载安装。
     # url 指向 GitHub Release 同名资产（tag 约定 v<版本>）；默认通道 win-x64 优先安装版 net8，缺失时回退免安装框架依赖 zip。
     $downloadBase = "https://github.com/dabaogg699/ModbusTool/releases/download/v$ReleaseVersion"
@@ -659,7 +664,7 @@ if (-not $NoZip) {
     # 源码包：排除构建产物、发布目录、本地 IDE 缓存与 docs/archive 历史归档。
     $sourceZip = Join-Path $output "ModbusTool-v$Version-Source.zip"
     $sourceStage = Join-Path ([IO.Path]::GetTempPath()) "modbus-source-$([Guid]::NewGuid().ToString('N'))"
-    robocopy $root $sourceStage /E /XD bin obj .trae .vs .workbuddy .screenshots publish TestResults (Join-Path $root "docs\archive") /NFL /NDL /NJH /NJS /NP | Out-Null
+    robocopy $root $sourceStage /E /XD bin obj .trae .vs .workbuddy .box-agent .box-agent-scratch .screenshots publish TestResults (Join-Path $root "docs\archive") /NFL /NDL /NJH /NJS /NP | Out-Null
     # robocopy 0–7 均表示复制完成；8 及以上为失败，必须中止且不能登记发布。
     if ($LASTEXITCODE -ge 8) {
         throw "源码暂存失败，robocopy 退出码：$LASTEXITCODE。"

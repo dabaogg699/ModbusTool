@@ -42,6 +42,39 @@ public static class RegisterConverter
         };
     }
 
+    /// <summary>
+    /// 工程值换算为原始写入值并校验：拒绝 NaN/Infinity、非有限倍率/偏移量与 Float 溢出（Q-13）。
+    /// </summary>
+    public static double ResolveRawWriteValue(
+        double engineeringValue,
+        double scale,
+        double offset,
+        ModbusDataType dataType)
+    {
+        if (!double.IsFinite(engineeringValue))
+        {
+            throw new InvalidDataException("写入值必须是有限数值（不能为 NaN 或无穷大）。");
+        }
+
+        if (!double.IsFinite(scale) || !double.IsFinite(offset))
+        {
+            throw new InvalidDataException("倍率或偏移量必须是有限数值。");
+        }
+
+        double rawValue = scale == 0 ? engineeringValue : (engineeringValue - offset) / scale;
+        if (!double.IsFinite(rawValue))
+        {
+            throw new InvalidDataException("换算后的原始值无效，请检查倍率与偏移量。");
+        }
+
+        if (dataType == ModbusDataType.Float && Math.Abs(rawValue) > float.MaxValue)
+        {
+            throw new InvalidDataException($"写入值 {rawValue:G8} 超出 Float 可表示范围。");
+        }
+
+        return rawValue;
+    }
+
     public static object Decode(
         ReadOnlySpan<ushort> registers,
         ModbusDataType dataType,

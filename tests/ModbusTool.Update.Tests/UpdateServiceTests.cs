@@ -24,6 +24,26 @@ public sealed class UpdateServiceTests
     }
 
     [Fact]
+    public void ManifestRejectsPrereleaseVersionWithClearMessage()
+    {
+        // Q-05：客户端清单解析仅支持 x.y.z 数字版本，预发布版本须给出明确提示。
+        UpdateManifest manifest = CreateManifest(CreatePackage(), Sha256(CreatePackage()));
+        manifest.Version = "1.3.0-beta.1";
+        InvalidDataException exception = Assert.Throws<InvalidDataException>(
+            () => UpdateManifest.Parse(JsonSerializer.Serialize(manifest)));
+        Assert.Contains("预发布", exception.Message);
+    }
+
+    [Fact]
+    public void ManifestAcceptsNumericVersionAndParsesIt()
+    {
+        UpdateManifest manifest = CreateManifest(CreatePackage(), Sha256(CreatePackage()));
+        manifest.Version = "1.2.10";
+        UpdateManifest parsed = UpdateManifest.Parse(JsonSerializer.Serialize(manifest));
+        Assert.Equal(new Version(1, 2, 10), parsed.GetVersion());
+    }
+
+    [Fact]
     public async Task CheckReadsManifestAndSelectsCurrentArchitecture()
     {
         byte[] package = CreatePackage();

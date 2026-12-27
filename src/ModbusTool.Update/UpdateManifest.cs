@@ -32,7 +32,15 @@ public sealed class UpdateManifest
         return manifest;
     }
 
-    public Version GetVersion() => System.Version.Parse(Version);
+    public Version GetVersion()
+    {
+        if (!System.Version.TryParse(Version, out Version? version))
+        {
+            throw new InvalidDataException($"更新清单中的版本号无效：{Version}");
+        }
+
+        return version;
+    }
 
     public UpdatePackage GetPackage(string runtimeIdentifier)
     {
@@ -53,7 +61,13 @@ public sealed class UpdateManifest
             throw new InvalidDataException($"不支持的更新清单版本 {SchemaVersion}。");
         }
 
-        if (!System.Version.TryParse(Version, out Version? version) || version < new Version(0, 0))
+        if (string.IsNullOrWhiteSpace(Version) || Version.Contains('-', StringComparison.Ordinal))
+        {
+            throw new InvalidDataException(
+                "更新清单暂不支持预发布版本号（例如 1.3.0-beta.1），当前仅支持 x.y.z 数字版本。");
+        }
+
+        if (!System.Version.TryParse(Version, out _))
         {
             throw new InvalidDataException("更新清单中的版本号无效，必须使用例如 1.0.1 的数字版本。");
         }

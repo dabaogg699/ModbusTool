@@ -115,10 +115,10 @@ public sealed class SlaveConfigurationManager
         }
 
         if (configuration.Stations.Count == 0
-            || configuration.Stations.Any(station => station.UnitId == 0 || string.IsNullOrWhiteSpace(station.DataFilePath))
+            || configuration.Stations.Any(station => station.UnitId is 0 or > 247 || string.IsNullOrWhiteSpace(station.DataFilePath))
             || configuration.Stations.Select(station => station.UnitId).Distinct().Count() != configuration.Stations.Count)
         {
-            throw new InvalidDataException("从站站号必须非零、不能重复，且每个站号必须配置数据文件。");
+            throw new InvalidDataException("从站站号必须在 1–247 之间、不能重复，且每个站号必须配置数据文件。");
         }
 
         if (!IPAddress.TryParse(configuration.TcpAddress, out _)

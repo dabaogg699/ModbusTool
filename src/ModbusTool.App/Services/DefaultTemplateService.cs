@@ -27,40 +27,13 @@ public static class DefaultTemplateService
     }
 
     /// <summary>
-    /// 启动加载：存在 last.mbwork 则加载上次工作区（返回其路径），否则加载内置默认模板（返回 null）。
-    /// last.mbwork 损坏时返回内置模板，原文件重命名保留待排查。
+    /// last.mbwork 损坏时由启动流程调用：移动到 backups 目录并返回备份路径（失败返回 null），
+    /// 避免损坏现场被退出时的 last.mbwork 覆盖丢失。
     /// </summary>
-    public static async ValueTask<(MasterWorkspace Workspace, string? LoadedPath)> LoadStartupAsync(
-        MasterWorkspaceManager manager,
-        CancellationToken cancellationToken = default)
-    {
-        string lastPath = AppDataPathHelper.LastWorkspaceFile;
-        if (File.Exists(lastPath))
-        {
-            try
-            {
-                await manager.LoadAsync(lastPath, cancellationToken).ConfigureAwait(false);
-                return (manager.Current, lastPath);
-            }
-            catch (Exception)
-            {
-                // 损坏的 last.mbwork 不阻断启动：改名保留现场，回退出厂模板。
-                try
-                {
-                    string backup = lastPath + ".corrupt-" + Guid.NewGuid().ToString("N").Substring(0, 8);
-                    File.Move(lastPath, backup);
-                }
-                catch (Exception)
-                {
-                    // 保留失败可忽略，继续回退。
-                }
-            }
-        }
-
-        MasterWorkspace builtIn = await LoadBuiltInAsync(cancellationToken).ConfigureAwait(false);
-        manager.LoadModel(builtIn, markDirty: false);
-        return (builtIn, null);
-    }
+    public static string? BackupCorruptLastWorkspace() =>
+        ModbusCore.Common.SafeConfigLoader.TryBackupCorruptFile(
+            AppDataPathHelper.LastWorkspaceFile,
+            AppDataPathHelper.BackupsFolder);
 
     /// <summary>退出时把当前工作区另存为 last.mbwork；失败不影响退出。</summary>
     public static async ValueTask SaveLastAsync(MasterWorkspaceManager manager)

@@ -361,14 +361,64 @@ public sealed class SlaveViewModel : ObservableObject, IAsyncDisposable
         }
 
         _initialized = true;
+        bool recovered = false;
+        string? backupPath = null;
         if (File.Exists(_configurationFilePath))
         {
-            await _configurationManager.LoadAsync(_configurationFilePath).ConfigureAwait(true);
+            _ = await SafeConfigLoader.LoadOrDefaultAsync(
+                _configurationFilePath,
+                async (path, cancellationToken) =>
+                {
+                    await _configurationManager.LoadAsync(path, cancellationToken).ConfigureAwait(true);
+                    return _configurationManager.Current;
+                },
+                () =>
+                {
+                    SlaveConfiguration fallback = new();
+                    foreach (SlaveStationConfiguration station in fallback.Stations)
+                    {
+                        station.DataFilePath = GetDefaultDataPath(station.UnitId);
+                    }
+
+                    return fallback;
+                },
+                onRecovered: (path, exception, backup) =>
+                {
+                    recovered = true;
+                    backupPath = backup;
+                    string backupText = backup is null ? "备份失败" : $"已备份为 {backup}";
+                    App.Log.Write(ToolLogLevel.Warning, "从站.配置",
+                        $"从站配置加载失败（{path}），{backupText}，已恢复默认配置：{exception.Message}", exception);
+                },
+                backupDirectory: Services.AppDataPathHelper.BackupsFolder).ConfigureAwait(true);
             ApplyConfiguration();
+            _configurationLoaded = true;
+            if (recovered)
+            {
+                try
+                {
+                    // 立即写回有效默认配置，避免下次启动重复进入恢复流程。
+                    await SaveConfigurationAsync().ConfigureAwait(true);
+                }
+                catch (Exception exception)
+                {
+                    App.Log.Write(ToolLogLevel.Warning, "从站.配置",
+                        $"恢复默认配置写回失败：{exception.Message}", exception);
+                }
+            }
+        }
+        else
+        {
+            _configurationLoaded = true;
         }
 
-        _configurationLoaded = true;
         List<string> warnings = await LoadAllStationDataAsync().ConfigureAwait(true);
+        if (recovered)
+        {
+            string backupText = backupPath is null ? "备份失败" : $"已备份为 {Path.GetFileName(backupPath)}";
+            warnings.Insert(0, $"从站配置损坏，{backupText}，已恢复默认配置。");
+        }
+
         StatusMessage = warnings.Count == 0 ? "配置和寄存器持久化数据已加载" : string.Join(" ", warnings);
     }
 
@@ -450,7 +500,9 @@ public sealed class SlaveViewModel : ObservableObject, IAsyncDisposable
         foreach (SlaveStationConfiguration station in configuration.Stations)
         {
             AddStationCore(station.UnitId);
-            _dataPaths[station.UnitId] = station.DataFilePath;
+            _dataPaths[station.UnitId] = Path.IsPathRooted(station.DataFilePath)
+                ? station.DataFilePath
+                : Path.Combine(Services.AppDataPathHelper.RuntimeCacheFolder, station.DataFilePath);
         }
 
         SelectedStation = Stations[0];
@@ -484,7 +536,10 @@ public sealed class SlaveViewModel : ObservableObject, IAsyncDisposable
             RegisterPersistenceInfo info = await _persistence.LoadAsync(path, station.Store).ConfigureAwait(true);
             if (info.Warning is not null)
             {
-                warnings.Add($"站号 {station.UnitId}：{info.Warning}");
+                string warning = $"站号 {station.UnitId}：{info.Warning}"
+                    + (info.BackupPath is null ? string.Empty : $"（备份：{info.BackupPath}）");
+                warnings.Add(warning);
+                App.Log.Write(ToolLogLevel.Warning, "从站.操作", warning);
             }
             else if (info.LegacyImported)
             {
@@ -575,6 +630,11 @@ public sealed class SlaveViewModel : ObservableObject, IAsyncDisposable
 
     private void AddStation()
     {
+        if (NewUnitId is 0 or > 247)
+        {
+            throw new InvalidDataException("站号必须在 1–247 之间（0 为广播地址，248–255 为保留地址）。");
+        }
+
         if (_stations.UnitIds.Contains(NewUnitId))
         {
             throw new InvalidDataException($"站号 {NewUnitId} 已存在。");
@@ -582,7 +642,7 @@ public sealed class SlaveViewModel : ObservableObject, IAsyncDisposable
 
         AddStationCore(NewUnitId);
         SelectedStation = Stations[^1];
-        NewUnitId = (byte)Math.Min(byte.MaxValue, NewUnitId + 1);
+        NewUnitId = (byte)Math.Min(247, NewUnitId + 1);
     }
 
     private void AddStationCore(byte unitId)
@@ -860,7 +920,16 @@ public sealed class SlaveViewModel : ObservableObject, IAsyncDisposable
         DataFilePath = dialog.FileName;
         RegisterPersistenceInfo info = await _persistence.LoadAsync(DataFilePath, SelectedStation!.Store).ConfigureAwait(true);
         _gridDirty = true;
-        StatusMessage = info.Warning ?? (info.LegacyImported ? "旧版 data.bin 已导入，保存时将升级为 MBD2 格式。" : "寄存器文件已加载。");
+        if (info.Warning is not null)
+        {
+            string warning = info.Warning
+                + (info.BackupPath is null ? string.Empty : $"（备份：{info.BackupPath}）");
+            StatusMessage = warning;
+            App.Log.Write(ToolLogLevel.Warning, "从站.操作", warning);
+            return;
+        }
+
+        StatusMessage = info.LegacyImported ? "旧版 data.bin 已导入，保存时将升级为 MBD2 格式。" : "寄存器文件已加载。";
     }
 
     private async Task SaveDataAsync()
@@ -1112,7 +1181,7 @@ public sealed class SlaveViewModel : ObservableObject, IAsyncDisposable
         return parts.Count == 0 ? "未监听" : string.Join("；", parts);
     }
 
-    private string GetDefaultDataPath(byte unitId) => Path.Combine(
+    private static string GetDefaultDataPath(byte unitId) => Path.Combine(
         Services.AppDataPathHelper.RuntimeCacheFolder,
         unitId == 1 ? "data.bin" : $"data-{unitId}.bin");
 

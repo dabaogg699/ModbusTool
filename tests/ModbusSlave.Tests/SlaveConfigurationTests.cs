@@ -98,6 +98,29 @@ public sealed class SlaveConfigurationTests
         }
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(248)]
+    [InlineData(255)]
+    public async Task InvalidStationUnitIdIsRejected(int unitId)
+    {
+        // Q-04：站号 0 为广播地址、248–255 为保留地址，保存或加载时均须拒绝。
+        string filePath = Path.Combine(Path.GetTempPath(), $"slave-unit-{Guid.NewGuid():N}.json");
+        try
+        {
+            string json = $$"""{"SchemaVersion":1,"Stations":[{"UnitId":{{unitId}},"DataFilePath":"data.bin"}]}""";
+            await File.WriteAllTextAsync(filePath, json);
+            SlaveConfigurationManager manager = new();
+            InvalidDataException exception = await Assert.ThrowsAsync<InvalidDataException>(
+                async () => await manager.LoadAsync(filePath));
+            Assert.Contains("1–247", exception.Message);
+        }
+        finally
+        {
+            if (File.Exists(filePath)) File.Delete(filePath);
+        }
+    }
+
     private static string GetRepositoryFile(params string[] parts)
     {
         DirectoryInfo? directory = new(AppContext.BaseDirectory);

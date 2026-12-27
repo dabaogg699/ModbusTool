@@ -121,7 +121,11 @@ public partial class MasterSessionsView : UserControl, IAsyncDisposable, INotify
             }
             catch (Exception exception)
             {
-                App.Log.Write(ModbusCore.Common.ToolLogLevel.Warning, "界面", "上次工作区加载失败，改用内置默认模板", exception);
+                string? backupPath = Services.DefaultTemplateService.BackupCorruptLastWorkspace();
+                string message = backupPath is null
+                    ? "上次工作区加载失败，原文件未能备份，已改用内置默认模板"
+                    : $"上次工作区加载失败，原文件已备份为 {backupPath}，已改用内置默认模板";
+                App.Log.Write(ModbusCore.Common.ToolLogLevel.Warning, "界面", message, exception);
             }
         }
 

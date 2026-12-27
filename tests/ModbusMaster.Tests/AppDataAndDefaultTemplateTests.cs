@@ -19,6 +19,7 @@ public class AppDataAndDefaultTemplateTests
         Assert.StartsWith(expected, ModbusTool.App.Services.AppDataPathHelper.WorkspacesFolder);
         Assert.StartsWith(expected, ModbusTool.App.Services.AppDataPathHelper.RuntimeCacheFolder);
         Assert.StartsWith(expected, ModbusTool.App.Services.AppDataPathHelper.LogsFolder);
+        Assert.StartsWith(expected, ModbusTool.App.Services.AppDataPathHelper.BackupsFolder);
         Assert.Equal(
             Path.Combine(ModbusTool.App.Services.AppDataPathHelper.WorkspacesFolder, "last.mbwork"),
             ModbusTool.App.Services.AppDataPathHelper.LastWorkspaceFile);

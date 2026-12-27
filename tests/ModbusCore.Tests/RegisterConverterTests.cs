@@ -90,4 +90,31 @@ public sealed class RegisterConverterTests
         Assert.Throws<ArgumentException>(() =>
             RegisterConverter.EncodeString("ABC", Encoding.ASCII, 1));
     }
+
+    [Theory]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    [InlineData(double.NegativeInfinity)]
+    public void ResolveRawWriteValueRejectsNonFiniteEngineeringValue(double value)
+    {
+        // Q-13：NaN/Infinity 不得写入设备。
+        InvalidDataException exception = Assert.Throws<InvalidDataException>(() =>
+            RegisterConverter.ResolveRawWriteValue(value, 1, 0, ModbusDataType.Float));
+        Assert.Contains("有限数值", exception.Message);
+    }
+
+    [Fact]
+    public void ResolveRawWriteValueRejectsNonFiniteScaleOffsetAndFloatOverflow()
+    {
+        Assert.Throws<InvalidDataException>(() =>
+            RegisterConverter.ResolveRawWriteValue(1, double.NaN, 0, ModbusDataType.UInt16));
+        Assert.Throws<InvalidDataException>(() =>
+            RegisterConverter.ResolveRawWriteValue(1, 1, double.PositiveInfinity, ModbusDataType.UInt16));
+        Assert.Throws<InvalidDataException>(() =>
+            RegisterConverter.ResolveRawWriteValue(1e300, 1, 0, ModbusDataType.Float));
+
+        Assert.Equal(1e300, RegisterConverter.ResolveRawWriteValue(1e300, 1, 0, ModbusDataType.Double));
+        Assert.Equal(25d, RegisterConverter.ResolveRawWriteValue(50, 2, 0, ModbusDataType.UInt16));
+        Assert.Equal(50d, RegisterConverter.ResolveRawWriteValue(50, 0, 0, ModbusDataType.UInt16));
+    }
 }
