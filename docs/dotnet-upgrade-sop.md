@@ -74,7 +74,7 @@
 2. 全量单元测试：`dotnet test ModbusTool.sln -c Release --no-build`，所有 TFM 全部通过。
 3. 本机环回稳定性：`127.0.0.1:502` 多站轮询 ≥10 分钟，0 错误、0 超时；趋势绘图、报文监控、主题切换穿插执行。
 4. 新 TFM 趋势渲染冒烟（ScottPlot 新版出图与 PNG 导出）。
-5. `publish.ps1 -NoRegister` 演练打包：核对产物命名、Setup/Portable 目录、SHA256SUMS、RELEASE-COPY。
+5. 两阶段打包演练：先在 `version.json.released` 预登记目标版本并提交（或使用独立分支），再执行 `publish.ps1 -Installer` 并运行 `verify-release.ps1` + `test-verify-release.ps1`；核对产物命名、Setup/Portable 目录、SHA256SUMS、RELEASE-COPY。
 6. 安装包：安装、自定义路径、快捷方式、文件关联、启动、卸载清理（本机可用静默参数验证）。
 7. 新 TFM 最低版本 Windows 实机验证（如 net9 → Win10 21H2）；旧 TFM（net6）在 Win7 抽测启动与渲染，防止改动引入兼容 Bug。
 
@@ -95,7 +95,7 @@
 - [ ] ModbusTool.iss 新增 AppId / 下载链接
 - [ ] compatibility.md / build.md / README / RELEASE_TEMPLATE / CHANGELOG 更新
 - [ ] 环回稳定性 ≥10 分钟
-- [ ] 打包演练（-NoRegister）核对命名与文案
+- [ ] 两阶段打包演练（预登记 released → `publish.ps1 -Installer` → `verify-release.ps1` + `test-verify-release.ps1`）核对命名与文案
 - [ ] 安装包安装/卸载验证
 - [ ] 最低版本 Windows 实机验证
 
