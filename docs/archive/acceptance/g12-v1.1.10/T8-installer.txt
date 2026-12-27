@@ -1,0 +1,16 @@
+T8 Setup 安装卸载 — 2026-12-20 豆包（agent 实测，升级安装场景）
+旧版：ModbusTool 1.1.9 @ C:\Program Files\ModbusTool（HKLM 机器级）
+
+[安装] ModbusTool-v1.1.10-Setup-net8.exe /VERYSILENT（提权静默，内置 Administrator 自动提权）
+  SetupExitCode=0；日志 "Installation process succeeded"；旧 1.1.9 卸载键被替换
+  注册表 DisplayVersion=1.1.10；InstallLocation=C:\Program Files\ModbusTool\
+  开始菜单快捷方式：ModbusMaster.lnk / ModbusSlave.lnk / 卸载 ModbusTool.lnk（目标 C:\Program Files\ModbusTool\ModbusMaster.exe）
+[快捷方式启动] 经 ModbusMaster.lnk 启动安装版（PID 50864，Path=C:\Program Files\ModbusTool\ModbusMaster.exe）
+[版本] 安装版 ModbusMaster.exe / ModbusTool.dll FileVersion=1.1.10.0，ProductVersion=1.1.10+1e5b23a8497850917b373172df4f17b4d25b2305；主窗口头部 VersionText=v1.1.10
+[卸载] unins000.exe /VERYSILENT（提权）UninsExitCode=0；注册表卸载键已移除；开始菜单目录已移除
+[残留] 卸载时另有安装版实例 PID 49288（12:10 用户自开始菜单启动）占用文件 → 日志 "Failed to delete directory (32)"、"Removed all? No"，遗留 11 个文件；
+  关闭该实例并提权清理后 InstallDirExists=False（目录清净）
+[用户数据] %APPDATA%\ModbusTool 卸载后保留（符合 README 声明，不删除）
+
+结论：安装/启动/版本/卸载/用户数据保留 全部符合通过标准。
+发现 F5（G13 安装器健壮性）：静默卸载对运行中实例占用的文件不重试、不登记重启删除，遗留残留目录；建议 iss 增加 CloseApplications=yes 或锁定文件重启替换。

@@ -20,12 +20,17 @@
 
 > 各 Portable 产物同时提供 `.zip` 与 `.7z`，`.7z` 为固实压缩、体积更小，推荐分发。可直接复制 `publish/RELEASE-COPY.txt` 作为发布文案（含分组与适用系统说明）。
 
+## 发布上传注意（标签与更新清单）
+
+- Release 标签使用 `vX.Y.Z`（与 `update-manifest.json` 内的下载地址一致）。
+- 除各安装包/免安装包/源码包外，还需上传 `publish/update-manifest.json`（名称保持不变），应用内【检查更新】通过 `releases/latest/download/update-manifest.json` 读取。
+
 校验文件：`SHA256SUMS.txt`（相对 `publish/` 的路径，含 Setup/Portable 分层）。
 
 ## 验证
 
 - Release 双目标构建 0 警告 0 错误。
-- net8 与 net6 各 119 项单元测试全部通过。
+- net8 与 net6 各 146 项单元/集成测试全部通过（双目标合计 292 项）。
 - 本机 TCP 环回、趋势、主题与配置读写冒烟通过。
 
 ## 已知限制

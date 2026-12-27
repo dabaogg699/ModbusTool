@@ -1,0 +1,12 @@
+net8-fd ModbusMaster : alive=True title='ModbusMaster - Modbus 主站调试工具' responding=True
+  close: exited=True exitcode=0
+net8-fd ModbusSlave : alive=True title='ModbusSlave - Modbus 从站仿真工具' responding=True
+  close: exited=True exitcode=0
+net6-fd ModbusMaster : alive=True title='ModbusMaster - Modbus 主站调试工具' responding=True
+  close: exited=True exitcode=0
+net6-fd ModbusSlave : alive=True title='ModbusSlave - Modbus 从站仿真工具' responding=True
+  close: exited=True exitcode=0
+net8-sc ModbusMaster : alive=True title='ModbusMaster - Modbus 主站调试工具' responding=True
+  close: exited=True exitcode=0
+net8-sc ModbusSlave : alive=True title='ModbusSlave - Modbus 从站仿真工具' responding=True
+  close: exited=True exitcode=0

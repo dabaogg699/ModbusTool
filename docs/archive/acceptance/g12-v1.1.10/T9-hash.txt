@@ -1,0 +1,11 @@
+ModbusTool-v1.1.10-Source.zip: OK
+Portable/ModbusTool-v1.1.10-Portable-net6-fd.7z: OK
+Portable/ModbusTool-v1.1.10-Portable-net6-fd.zip: OK
+Portable/ModbusTool-v1.1.10-Portable-net6-sc.7z: OK
+Portable/ModbusTool-v1.1.10-Portable-net6-sc.zip: OK
+Portable/ModbusTool-v1.1.10-Portable-net8-fd.7z: OK
+Portable/ModbusTool-v1.1.10-Portable-net8-fd.zip: OK
+Portable/ModbusTool-v1.1.10-Portable-net8-sc.7z: OK
+Portable/ModbusTool-v1.1.10-Portable-net8-sc.zip: OK
+Setup/ModbusTool-v1.1.10-Setup-net6.exe: OK
+Setup/ModbusTool-v1.1.10-Setup-net8.exe: OK

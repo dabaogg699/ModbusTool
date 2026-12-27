@@ -46,15 +46,22 @@
 四、发布产物校验
 ----------------
 发布版本：<与 version.json 的 current 及实际发布版本一致>
-运行时：<例如 win-x64>
+运行时：win-x64
 程序目录：
-- publish/MBScan：<存在性、启动/冒烟检查及结果>
-- publish/MBSlave：<存在性、启动/冒烟检查及结果>
+- publish/.staging/<tfm>-<mode>：<存在性、启动/冒烟检查及结果>（发布脚本自动清理，检查在清理前完成）
 
-ZIP 产物：
-- publish/ModbusMaster-<版本>-<Runtime>.zip：<存在性、大小、SHA256、解压检查结果>
-- publish/ModbusSlave-<版本>-<Runtime>.zip：<存在性、大小、SHA256、解压检查结果>
-- publish/ModbusTool-<版本>-source.zip：<存在性、大小、SHA256、排除项检查结果>
+安装版产物：
+- publish/Setup/ModbusTool-v<版本>-Setup-net8.exe：<存在性、大小、SHA256、安装/卸载检查结果>
+- publish/Setup/ModbusTool-v<版本>-Setup-net6.exe：<存在性、大小、SHA256、安装/卸载检查结果>
+
+免安装版产物：
+- publish/Portable/ModbusTool-v<版本>-Portable-net8-fd.7z（同名 .zip）：<存在性、大小、SHA256、解压运行结果>
+- publish/Portable/ModbusTool-v<版本>-Portable-net8-sc.7z（同名 .zip）：<存在性、大小、SHA256、解压运行结果>
+- publish/Portable/ModbusTool-v<版本>-Portable-net6-fd.7z（同名 .zip）：<存在性、大小、SHA256、解压运行结果>
+- publish/Portable/ModbusTool-v<版本>-Portable-net6-sc.7z（同名 .zip）：<存在性、大小、SHA256、解压运行结果>
+
+源码包：
+- publish/ModbusTool-v<版本>-Source.zip：<存在性、大小、SHA256、排除项检查结果>
 
 版本一致性：
 - <Version / InformationalVersion 为完整 SemVer>

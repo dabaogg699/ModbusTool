@@ -22,7 +22,7 @@
 
 ## 2. Step1：解决方案与项目文件
 
-1. `Directory.Build.props`：`TargetFrameworks` 增加 `net9.0-windows`（WPF 项目）/ `net9.0`（库与测试项目），保持升序排列。
+1. 各项目 csproj（如 `src/ModbusTool.App/ModbusTool.App.csproj`、`src/ModbusCore/ModbusCore.csproj`）：在 `TargetFrameworks` 增加 `net9.0-windows`（WPF 项目）/ `net9.0`（库与测试项目），保持升序排列。`Directory.Build.props` 只放版本等全局属性，不声明 TFM。
 2. `Directory.Build.targets` 或各 csproj 的条件引用：按 TFM 区分包版本。
    - 新 TFM：ScottPlot 最新稳定版及其传递依赖（SkiaSharp 等）。
    - net6 兼容分支：保持 ScottPlot 5.0.55 + SkiaSharp 2.88.9 不变。
@@ -86,7 +86,7 @@
 
 ## 8. 检查清单（复制即用）
 
-- [ ] Directory.Build.props 增加 TFM
+- [ ] 各 csproj 的 `TargetFrameworks` 增加 TFM（`Directory.Build.props` 不含 TFM）
 - [ ] 条件包版本：新 TFM 新版库，net6 锁定不动
 - [ ] build/compat 增补 / 清理
 - [ ] Release 编译 0 警告 0 错误

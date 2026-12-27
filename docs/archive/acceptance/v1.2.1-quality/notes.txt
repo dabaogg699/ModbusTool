@@ -1,0 +1,68 @@
+v1.2.1 全面功能测试与质量验证 — 原始观测记录（2026-12-27）
+================================================================
+
+环境
+- Windows 11 专业工作站版 10.0.26300 x64
+- 构建：D:\tools\dotnet-sdk-8\dotnet.exe（SDK 8.0.34）
+- 运行时：Microsoft.WindowsDesktop.App 6.0.8 / 8.0.34（C:\Program Files\dotnet）
+- 本机串口：COM1、COM2（未连接 485 硬件，未做 RTU 实机环回）
+- 本机未检测到 Inno Setup 6（ISCC.exe）与 7-Zip，未重打安装包/压缩包
+
+一、自动化基线
+- build ModbusTool.sln -c Release：0 个警告，0 个错误（5.75 s）
+- test ModbusTool.sln -c Release --no-build：
+  ModbusCore.Tests 67 / ModbusMaster.Tests 33 / ModbusSlave.Tests 30 / ModbusTool.Update.Tests 16（net8 与 net6 各 146，共 292，失败 0、跳过 0）
+- scripts\version.ps1 -Command show：current=1.2.1，released 最新 1.1.9
+- scripts\version.ps1 -Command validate：版本格式/构建版本同步/变更日志条目/项目内无版本覆盖 全部 PASS，发布就绪: YES
+- publish.ps1 / version.ps1 / version-lib.ps1 PowerShell AST 解析错误均为 0
+
+二、运行时/GUI 实测（Release 构建产物，测试前后备份并恢复 %APPDATA%\ModbusTool）
+1) net8 主/从站启动：进程存活，窗口标题正常，关闭退出码 0。
+2) net6 主/从站启动：进程存活，窗口标题正常，关闭退出码 0。
+3) net8 GUI 环回：从站“启动监听”→ 127.0.0.1:502；主站“启动主站”→ 8 秒内
+   发送 9 | 接收 9 | 成功 9 | 超时 0 | 错误 0 | 重试 0；停止、关闭退出码 0；
+   主从站日志均为 FC03 0x0000 数量 10，请求/应答一一对应。
+4) net6 GUI 环回：同样步骤，发送 8 | 接收 8 | 成功 8 | 超时 0 | 错误 0；退出码 0。
+5) APPDATA 硬阻断：对全新空 %APPDATA%\ModbusTool 添加当前用户 Write Deny ACL 后启动
+   ModbusMaster（net8）：仅出现“用户数据目录不可用”对话框（#32770），无主窗口，
+   进程退出码 2；移除 ACL 并恢复数据后正常。
+6) 损坏 last.mbwork（写入 "{{{ not a valid workspace"）：
+   启动成功，日志 Warning“上次工作区加载失败，改用内置默认模板”，随后加载默认模板
+   （TCP 127.0.0.1:502，站号 1，1 个读块，共 10 个寄存器）。
+   异常点：workspaces 目录未出现 last.mbwork.corrupt-* 备份；正常关闭后 last.mbwork 被覆盖为 2469 字节。
+7) 损坏 update-settings.json（写入 "garbage!!!"）：启动无崩溃，自动检查未触发；文件保持原样，
+   日志无相关 Warning；直到用户保存更新设置才会重写。
+8) 损坏 slave-config.json（写入 "not-json"）：
+   启动弹模态对话框“从站操作失败”，正文为原始英文 .NET JSON 异常：
+   'not-json' is an invalid JSON literal. Expected the literal 'null'. LineNumber: 0 | BytePositionInLine: 1.
+   关闭弹窗后主界面可用（默认站号 1、100 行），但关闭后 slave-config.json 仍为 10 字节 "not-json"，
+   data.bin 被重写为 278572 字节；每次启动都会重复弹出同一错误。
+9) 损坏 data.bin（截断为 17 字节，配置有效）：
+   启动成功，自动生成 data.bin.corrupt-20261227071308829（UTC 时间）并重建 278572 字节 data.bin；
+   日志未记录“寄存器文件校验失败，已备份重建”警告（仅状态栏）。
+10) 端口冲突：从站 A 监听 127.0.0.1:502 后，从站 B 点击“启动监听”：
+    弹出“从站操作失败”对话框（原始系统 SocketException 文本），主界面状态仍为“监听：已停止”，
+    进程未崩溃；未给出“端口被占用 + 建议改端口”的引导文案。
+11) 连接被拒绝：无从站监听时主站启动轮询，日志 Warning：
+    “轮询命令失败，站号 1，将重试。连接被拒绝。可能原因：从站未启动监听、IP/端口不一致或被防火墙拦截；
+    建议：确认从站监听地址与端口（默认 127.0.0.1:502）并放行防火墙。”
+    主站统计：错误增长、重试增长；停止/关闭退出码 0。
+
+三、临时控制台验证（引用 Release 产物 DLL，非仓库文件）
+- UpdateManifest.Parse("version":"1.3.0-beta.1") → InvalidDataException：更新清单中的版本号无效，必须使用例如 1.0.1 的数字版本。
+- UpdateManifest.Parse("version":"1.2") → 接受，GetVersion()=1.2。
+- UpdatePackage Size=0 → InvalidDataException：安装包大小必须大于零。
+- UpdateSettings.LoadAsync("garbage!!!") → InvalidDataException：更新设置 JSON 格式无效。
+- RegisterConverter.Encode(NaN, Float) → 解码回 NaN；Encode(1e300, Float) → 解码回 +∞；
+  Encode(70000, UInt16) → OverflowException。
+- MasterWorkspaceManager.LoadAsync：PollIntervalMs=0 被拒（英文消息 "Device 'd' has an invalid polling interval."）；
+  Connection.Port=70000 被接受；Point.ByteOrder=99 被接受。
+- ModbusRequest：读数量 0、写 124 寄存器被拒；读 125 @65413 被拒（越界 0xFFFF）；ModbusDataStore 越界读取抛 ArgumentOutOfRangeException。
+
+四、证据缺口（沿用既有记录）
+- docs/archive/acceptance/g13-v1.2.0/W7-2h-soak.txt 仅记录到 t=22.0min（成功 13574，错误 0，内存/句柄平稳），未完成 2 小时；
+  g13 notes.txt 的 W7 结论仍为“进行中/待回填”。
+- docs/dev/g14-acceptance.md：U3/U4 因 v1.2.1 尚未发布缺少真实 Release 资产未实测；U4 部分。
+- docs/dev/g12-acceptance.md：F1/F2/F5 修复后 T1/T2/T6/T8 未重新执行。
+- docs/dev/compatibility.md：Win7 SP1、Win10 22H2 实机项为“待目标机验证”；RTU 串口通信依赖硬件。
+- 本轮未重打 publish/（当前仍是 2026-12-20 的 1.1.10 旧产物），未执行安装包安装/卸载复测。

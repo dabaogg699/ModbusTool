@@ -121,7 +121,10 @@ ModbusTool-v<版本>-Source.zip                        # 源码包
 ModbusTool-v<版本>-symbols.zip                       # 符号包（仅 -Symbols 时生成）
 SHA256SUMS.txt                                       # 相对路径哈希，含 Setup/Portable 分层
 RELEASE-COPY.txt                                     # Release 页展示文案，可直接复制
+update-manifest.json                                 # 更新清单（G14）：版本、SHA256 与 Release 资产地址
 ```
+
+更新清单由 `publish.ps1` 按实际产物生成，`packages` 提供 `win-x64`（优先 Setup-net8，缺失时回退 Portable-net8-fd.zip）、`win-x64-net6` 以及自包含通道；资产地址按 GitHub Release 标签 `v<版本>` 约定生成，发布时需将 `update-manifest.json` 一并上传到该 Release，应用内【检查更新】从 `releases/latest/download/update-manifest.json` 读取。
 
 主从站放在同一程序目录，共享依赖文件；发布包仅携带 `docs/help` 与 `docs/user/manual.md`，不复制开发文档与历史归档。
 

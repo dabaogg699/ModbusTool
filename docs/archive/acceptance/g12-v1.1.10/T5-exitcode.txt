@@ -1,0 +1,16 @@
+T5 2026-12-20 11:35:32 执行人：豆包(agent)
+原用户数据已备份到 ModbusTool.t5-backup
+已对 C:\Users\Administrator\AppData\Roaming\ModbusTool 添加 Write Deny：LONG-16PRO\Administrator
+ModbusMaster : hasExited=True mainWindowTitle=''
+ModbusSlave : hasExited=False mainWindowTitle='用户数据目录不可用'
+  关闭弹窗后 exited=True exitcode=2
+ACL 已移除，测试目录已删除，原用户数据已恢复
+恢复后正常启动验证: title='ModbusMaster - Modbus 主站调试工具'
+T5-Master复测 2026-12-20 11:36:47
+t=2s hasExited=False title='用户数据目录不可用'
+t=4s hasExited=False title='用户数据目录不可用'
+t=6s hasExited=False title='用户数据目录不可用'
+t=8s hasExited=False title='用户数据目录不可用'
+t=10s hasExited=False title='用户数据目录不可用'
+关闭后 exited=True exitcode=2
+数据已恢复

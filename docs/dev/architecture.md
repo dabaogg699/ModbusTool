@@ -27,7 +27,7 @@ ModbusTool.Updater ─> ModbusTool.Update
 双击写入流程：
 
 1. `MasterViewModel.WriteRegisterValueAsync` 以 `(UnitId, Address)` 获取当前会话的 `WritePending` 锁。
-2. 输入值立即写入本地预览，行状态显示“写入中”，随后下发功能码 05/06 请求。
+2. 输入值立即写入本地预览，行状态显示“写入中”，随后下发功能码 05/06 请求；点位值写入走同一把锁，单寄存器用 06、多寄存器用 16，并锁定整段地址，只读块直接拒绝。
 3. 周期轮询刷新和错误标色遇到该键仍处于 pending 时跳过，不覆盖预览。
 4. 正常或异常写应答进入与轮询相同的 FIFO 响应队列；`ProcessWriteResponse` 消费到写应答后才解锁并回填真实值，因此更早入队的轮询也不能覆盖已完成写入。
 5. 超时、传输异常或从站异常立即解锁，行状态显示“写入失败”。每个 `MasterViewModel` 有独立锁表，站号和地址共同构成键，不会跨会话或跨站误锁。
@@ -79,7 +79,7 @@ Trace 记录正常通信与原始报文；Debug 默认关闭，可在日志面�
 ## 配置与版本
 
 - 主站工作区与从站配置使用 JSON；旧格式只通过迁移器读取。
-- 默认运行数据位于程序目录，文档和脚本使用相对路径。
+- 默认运行数据位于 `%APPDATA%\ModbusTool`（templates / workspaces / runtime-cache / logs），窗口位置位于 `%LOCALAPPDATA%\ModbusTool`，安装目录全程只读；文档和脚本使用相对路径。
 - `version.json` 是唯一版本源，`Directory.Build.props` 由脚本同步，csproj 不写版本号。
 
 ## 双目标与发布
