@@ -17,6 +17,7 @@ public partial class MasterSessionsView : UserControl, IAsyncDisposable, INotify
     private int _sessionCounter;
     private bool _disposed;
     private MasterView? _current;
+    private bool _skipLastWorkspaceSave;
 
     public MasterSessionsView()
     {
@@ -119,6 +120,27 @@ public partial class MasterSessionsView : UserControl, IAsyncDisposable, INotify
                 ValidateLoadedWorkspace(session.ViewModel, "上次工作区");
                 return;
             }
+            catch (ModbusCore.Common.ConfigValidationException exception)
+            {
+                // 语义非法（如端口越界、字节序无效）：保留原文件、不备份、不自动覆盖，提示用户修正字段。
+                _skipLastWorkspaceSave = true;
+                App.Log.Write(ModbusCore.Common.ToolLogLevel.Warning, "界面",
+                    $"上次工作区校验失败（{Services.AppDataPathHelper.LastWorkspaceFile}），已保留原文件并临时使用内置默认模板：{exception.Message}",
+                    exception);
+                ModbusMaster.MasterWorkspace fallbackWorkspace = await Services.DefaultTemplateService.LoadBuiltInAsync();
+                session.ViewModel.LoadClonedWorkspace(fallbackWorkspace);
+                session.ViewModel.RenameWorkspace("默认模板");
+                bool fallbackUsable = ValidateLoadedWorkspace(session.ViewModel, "默认模板");
+                session.ViewModel.StatusMessage = fallbackUsable
+                    ? "上次工作区配置无效，原文件未改动，已临时使用默认模板"
+                    : "上次工作区配置无效，原文件未改动，已临时使用默认模板，请先配置点位";
+                MessageBox.Show(
+                    $"上次工作区配置无效，原文件未改动：\n{exception.Message}\n\n已临时使用内置默认模板，本次退出不会覆盖原文件。请修正该文件或重新配置后保存。",
+                    "上次工作区配置无效",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+                return;
+            }
             catch (Exception exception)
             {
                 string? backupPath = Services.DefaultTemplateService.BackupCorruptLastWorkspace();
@@ -143,6 +165,12 @@ public partial class MasterSessionsView : UserControl, IAsyncDisposable, INotify
     {
         try
         {
+            if (_skipLastWorkspaceSave)
+            {
+                // 上次工作区语义非法时保留原文件，避免退出时被临时默认模板覆盖。
+                return;
+            }
+
             ModbusTool.App.ViewModels.MasterViewModel? viewModel = _current?.ViewModel
                 ?? _sessions.FirstOrDefault()?.ViewModel;
             if (viewModel is null)

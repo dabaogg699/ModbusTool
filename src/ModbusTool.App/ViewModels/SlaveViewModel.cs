@@ -362,49 +362,64 @@ public sealed class SlaveViewModel : ObservableObject, IAsyncDisposable
 
         _initialized = true;
         bool recovered = false;
+        bool validationFailed = false;
+        string? validationMessage = null;
         string? backupPath = null;
         if (File.Exists(_configurationFilePath))
         {
-            _ = await SafeConfigLoader.LoadOrDefaultAsync(
-                _configurationFilePath,
-                async (path, cancellationToken) =>
-                {
-                    await _configurationManager.LoadAsync(path, cancellationToken).ConfigureAwait(true);
-                    return _configurationManager.Current;
-                },
-                () =>
-                {
-                    SlaveConfiguration fallback = new();
-                    foreach (SlaveStationConfiguration station in fallback.Stations)
-                    {
-                        station.DataFilePath = GetDefaultDataPath(station.UnitId);
-                    }
-
-                    return fallback;
-                },
-                onRecovered: (path, exception, backup) =>
-                {
-                    recovered = true;
-                    backupPath = backup;
-                    string backupText = backup is null ? "备份失败" : $"已备份为 {backup}";
-                    App.Log.Write(ToolLogLevel.Warning, "从站.配置",
-                        $"从站配置加载失败（{path}），{backupText}，已恢复默认配置：{exception.Message}", exception);
-                },
-                backupDirectory: Services.AppDataPathHelper.BackupsFolder).ConfigureAwait(true);
-            ApplyConfiguration();
-            _configurationLoaded = true;
-            if (recovered)
+            try
             {
-                try
+                _ = await SafeConfigLoader.LoadOrDefaultAsync(
+                    _configurationFilePath,
+                    async (path, cancellationToken) =>
+                    {
+                        await _configurationManager.LoadAsync(path, cancellationToken).ConfigureAwait(true);
+                        return _configurationManager.Current;
+                    },
+                    () =>
+                    {
+                        SlaveConfiguration fallback = new();
+                        foreach (SlaveStationConfiguration station in fallback.Stations)
+                        {
+                            station.DataFilePath = GetDefaultDataPath(station.UnitId);
+                        }
+
+                        return fallback;
+                    },
+                    onRecovered: (path, exception, backup) =>
+                    {
+                        recovered = true;
+                        backupPath = backup;
+                        string backupText = backup is null ? "备份失败" : $"已备份为 {backup}";
+                        App.Log.Write(ToolLogLevel.Warning, "从站.配置",
+                            $"从站配置加载失败（{path}），{backupText}，已恢复默认配置：{exception.Message}", exception);
+                    },
+                    backupDirectory: Services.AppDataPathHelper.BackupsFolder).ConfigureAwait(true);
+                ApplyConfiguration();
+                _configurationLoaded = true;
+                if (recovered)
                 {
-                    // 立即写回有效默认配置，避免下次启动重复进入恢复流程。
-                    await SaveConfigurationAsync().ConfigureAwait(true);
+                    try
+                    {
+                        // 立即写回有效默认配置，避免下次启动重复进入恢复流程。
+                        await SaveConfigurationAsync().ConfigureAwait(true);
+                    }
+                    catch (Exception exception)
+                    {
+                        App.Log.Write(ToolLogLevel.Warning, "从站.配置",
+                            $"恢复默认配置写回失败：{exception.Message}", exception);
+                    }
                 }
-                catch (Exception exception)
-                {
-                    App.Log.Write(ToolLogLevel.Warning, "从站.配置",
-                        $"恢复默认配置写回失败：{exception.Message}", exception);
-                }
+            }
+            catch (ConfigValidationException exception)
+            {
+                // 语义非法（如站号 0）：保留原文件、不备份、不自动覆盖，临时使用默认配置并提示修正。
+                validationFailed = true;
+                validationMessage = exception.Message;
+                App.Log.Write(ToolLogLevel.Warning, "从站.配置",
+                    $"从站配置校验失败（{_configurationFilePath}），已保留原文件并临时使用默认配置：{exception.Message}", exception);
+                ApplyConfiguration();
+                _configurationLoaded = false;
             }
         }
         else
@@ -417,6 +432,11 @@ public sealed class SlaveViewModel : ObservableObject, IAsyncDisposable
         {
             string backupText = backupPath is null ? "备份失败" : $"已备份为 {Path.GetFileName(backupPath)}";
             warnings.Insert(0, $"从站配置损坏，{backupText}，已恢复默认配置。");
+        }
+
+        if (validationFailed)
+        {
+            warnings.Insert(0, $"从站配置校验失败：{validationMessage}（原文件未改动，已临时使用默认配置，请修正后重启或重新保存）。");
         }
 
         StatusMessage = warnings.Count == 0 ? "配置和寄存器持久化数据已加载" : string.Join(" ", warnings);

@@ -233,21 +233,32 @@ function Get-ChangeType([string]$Version, $Released) {
     return "patch"
 }
 
-function Assert-ReleaseReady([string]$Version) {
+function Assert-ReleaseReady([string]$Version, [switch]$AllowPreRegistered) {
     if (-not (Test-SemVer $Version)) {
         throw "版本号 '$Version' 不符合 SemVer 2.0.0（MAJOR.MINOR.PATCH[-prerelease][+build]）。"
     }
 
     $state = Read-VersionState
     $released = @($state.released)
+    $preRegisteredCount = 0
     foreach ($item in $released) {
         if ($item.version -eq $Version) {
+            $preRegisteredCount++
+            if ($AllowPreRegistered) {
+                # 两阶段发布：发布提交可先登记 released，再在该干净提交上构建与校验。
+                continue
+            }
+
             throw "版本 $Version 已发布过，禁止重复发布；请先执行 scripts/version.ps1 -Command bump 提升版本号。"
         }
 
         if ((Compare-SemVer $Version $item.version) -le 0) {
             throw "版本 $Version 必须大于已发布版本 $($item.version)。"
         }
+    }
+
+    if ($preRegisteredCount -gt 1) {
+        throw "version.json 的 released 中存在重复的版本 $Version，请先清理。"
     }
 
     if ($state.current -ne $Version) {

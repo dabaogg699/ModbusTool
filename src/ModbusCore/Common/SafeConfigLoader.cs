@@ -121,13 +121,15 @@ public static class SafeConfigLoader
         return new SafeLoadResult<T>(fallback(), true, backupPath, exception.Message);
     }
 
+    // 语义校验失败（ConfigValidationException）不是文件损坏：原文件必须保留，交由调用方提示修正。
     private static bool IsRecoverable(Exception exception) =>
-        exception is IOException
+        exception is not ConfigValidationException
+        && exception is (IOException
             or UnauthorizedAccessException
             or InvalidDataException
             or JsonException
             or NotSupportedException
             or FormatException
             or OverflowException
-            or ArgumentException;
+            or ArgumentException);
 }

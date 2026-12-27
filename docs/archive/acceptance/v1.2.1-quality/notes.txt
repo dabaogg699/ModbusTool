@@ -82,3 +82,15 @@ v1.2.1 全面功能测试与质量验证 — 原始观测记录（2026-12-27）
   - 修复：installer/ModbusTool.iss 新增 [UninstallRun] 在卸载前用 PowerShell 结束安装目录下的 ModbusMaster/ModbusSlave；首次编译因 Inno 不转义 `}}` 导致 PowerShell 语法错误（日志可见 exit 1），改为单 `}` 后复测：卸载退出码 0，运行中从站进程被关闭，安装目录文件数 0，卸载注册表键不存在。
   - 安装版 ProductVersion 首次重打实测 1.2.1+5a3ecf7…（基线提交）：即使修复已提交为 1b59e6b/fa9c9a7，MSBuild 增量编译仍沿用旧 SourceRevisionId。已修改 publish.ps1 显式传入 -p:SourceRevisionId=<git HEAD>；复测 RID 发布产物与安装后 exe：ProductVersion=1.2.1+c99d63de624a3e0a77eb40f16d5eeb564596c603（当时 HEAD），与 HEAD 一致；用最终 Setup-net8 复测：安装成功，运行中从站静默卸载后进程关闭、目录文件数 0、注册表键不存在。
 - 未完成：git push/CI、v1.2.1 prerelease 上传、U3/U4 实测、version.json.released 登记（均受网络/认证阻塞）。
+
+六、独立核验整改（2026-12-27 第二轮，质量报告 §15）
+- 基线：上一轮最终提交 b5046b7（工作区干净，7 个本地 commit）；本轮在其上整改。
+- 自动化：双目标 Release 0 警告 0 错误；测试 356 项通过（每目标 178：Core 78、Master 47、Slave 33、Update 20；本轮 +5/目标）。
+- verify-release.ps1：另存 UTF-8 with BOM，Windows PowerShell 5.1 与 pwsh 7 AST 解析均 0 错误；新增工作区干净、version.json.released 预登记、Setup/Portable 内主程序 ProductVersion=<版本>+<HEAD>、Source.zip 与 HEAD 已跟踪文件（除 docs/archive 与 version.json）清单/哈希一致、manifest 通道指向、SUMS/RELEASE-COPY/上传集合一致检查；新增 -SkipGitChecks。
+- 新增 scripts/test-verify-release.ps1：在临时副本上先验证基线通过，再注入 7 项变异（篡改哈希、删除产物、改清单版本、移除 win-x64-net6 通道、Source.zip 注入禁止文件、篡改 Source.zip 内已跟踪文件、根目录多余文件），均须失败；以 Windows PowerShell 5.1 执行 verify 脚本。
+- net6 更新通道：UpdateService.GetRuntimeIdentifier() 按 #if NET6_0 返回 win-<arch>-net6；新增 TFM 通道选择与缺失通道测试（2 项/目标）；publish 生成清单时 net8 缺失回退 Portable-net8-fd.zip，net6 缺失回退 Portable-net6-fd.zip。
+- 异常分类：新增 ConfigValidationException；SafeConfigLoader 不将其视为损坏；主/从站启动保留原文件、不备份、不自动覆盖并中文提示；测试覆盖 Port=70000、ByteOrder=99、站号 0 原文件保持不变。
+- 发布流程：两阶段（先在 version.json.released 预登记 1.2.1 并提交 → 干净提交上构建 → verify/变异测试 → 上传 → 打 tag）；publish.ps1 默认不改 version.json（显式 -Register 才登记）、默认仅 ZIP（-SevenZip 可选）、工作区不干净中止、Source.zip 取自 git archive HEAD、RELEASE-COPY 列出与 SHA256SUMS 一致的上传资产清单。
+- 安装器：InitializeSetup 检测另一变体 AppId 卸载键并提示先卸载中止；Setup VersionInfoProductTextVersion 内嵌提交号；卸载前先优雅关闭再超时强杀；编译与双变体/运行中卸载实测结果见最终交付说明。
+- 签名设计：docs/dev/update-signing-design.md 改为 ECDSA P-256 + SHA-256，补 P1363 64 字节、算法/keyId 白名单、口令保护 PKCS#8、信任锚引导、重放降级测试、同时签名 SHA256SUMS.txt、清单上限 1 MB 对齐。
+- 发布提交上的 publish/verify/变异测试/安装卸载实测结果以最终执行输出为准（受网络阻塞的 push/CI/prerelease/U3/U4 仍待网络恢复）。

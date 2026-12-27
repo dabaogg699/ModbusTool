@@ -18,11 +18,15 @@
 
 - 错误码引导表（P0-4）：主站超时、CRC 校验失败、连接被拒绝、链路关闭、串口占用与 Modbus 异常码 0x01–0x0B 均转换为“可能原因 + 建议动作”，显示在状态栏、写入失败提示与“实时健康统计”面板的诊断行，并同步写入日志（含异常响应与传输层坏帧）。
 - 检查更新（P0-3 第一步）：主/从站右上角新增刷新按钮打开【检查更新】；可勾选“启动时自动检查更新”（默认关闭，仅联网查询版本清单，失败只写日志）。发现新版本只显示版本号与说明，并由【打开下载页面】跳转 GitHub Releases，不自动下载或替换程序文件。设置保存于 `%APPDATA%\ModbusTool\runtime-cache\update-settings.json`。
-- 更新清单：`update-manifest.json` 由 `publish.ps1` 按实际产物生成（`win-x64` 优先 Setup-net8，缺失时回退 Portable-net8-fd.zip，并附 net6 与自包含通道），包含 SHA256 与大小并纳入 `SHA256SUMS.txt`；发布时需与安装包一并上传到 `v<版本>` Release。
+- 更新清单：`update-manifest.json` 由 `publish.ps1` 按实际产物生成（生成清单时 `win-x64` 优先 Setup-net8，缺失时回退 Portable-net8-fd.zip；`win-x64-net6` 对应 Setup-net6/Portable-net6-fd；并附自包含通道），包含 SHA256 与大小并纳入 `SHA256SUMS.txt`；发布时需与安装包一并上传到 `v<版本>` Release。
+- 更新通道按目标框架选择：net8 客户端请求 `win-x64`，net6 客户端（含 Win7 SP1）请求 `win-x64-net6`，不再拿到无法安装的 net8 安装包；清单缺少当前平台通道时给出中文可读错误。
 - 更新下载校验由 MD5 改为 SHA256（64 位十六进制）；检查/下载失败统一追加“可能原因 + 建议动作”（断网、证书校验失败、HTTP 404/403/5xx、超时）；下载、校验或解压失败会清理本次临时目录，避免 `%TEMP%\ModbusTool\updates` 残留。
 - 统一配置损坏安全加载管线（`SafeConfigLoader`）：`slave-config.json`、`last.mbwork`、`update-settings.json`、`data.bin` 损坏时统一备份到 `%APPDATA%\ModbusTool\backups\<文件名>.corrupt-<本地时间戳>`、写 Warning 日志并回退默认值，有效配置随即原子写回，避免损坏文件被覆盖或每次启动重复报错。
-- 新增 `scripts/verify-release.ps1` 发布产物一键校验：重算全部产物哈希并比对 `SHA256SUMS.txt`、`update-manifest.json`、`RELEASE-COPY.txt` 与 `Source.zip` 内容（禁止 `.workbuddy`/`.box-agent`/`publish`/`bin`/`obj` 等混入）。
-- 发布脚本显式传入 `-p:SourceRevisionId=<git HEAD>`，确保增量构建后安装版 `ProductVersion` 内嵌提交号仍与当前提交一致。
+- 语义校验失败与物理损坏分离：新增 `ConfigValidationException`（端口越界、字节序无效、站号 0 等合法 JSON 但字段非法）；`SafeConfigLoader` 不将其视为损坏，主站/从站启动保留原文件、不备份、不自动覆盖，并给出中文提示引导修正；主站本次退出不覆盖原 `last.mbwork`。
+- 新增 `scripts/verify-release.ps1` 发布产物一键校验：重算全部产物哈希并比对 `SHA256SUMS.txt`、`update-manifest.json`、`RELEASE-COPY.txt` 与 `Source.zip` 内容（禁止 `.workbuddy`/`.box-agent`/`publish`/`bin`/`obj` 等混入）；文件保存为 UTF-8 with BOM 以兼容 Windows PowerShell 5.1；新增工作区干净、`version.json.released` 预登记、Setup/Portable 内主程序 `ProductVersion=<版本>+<HEAD>`、Source.zip 与 `git archive HEAD` 一致、上传资产集合一致检查；新增 `scripts/test-verify-release.ps1` 变异测试（篡改哈希/删除产物/改清单版本/去通道/注入禁止文件/改源码内容/根目录多余文件均须失败）。
+- 发布脚本两阶段化：默认不修改 `version.json`（仅显式 `-Register` 才登记），默认仅生成 `.zip`（`-SevenZip` 可选），工作区不干净默认中止，Source.zip 改由 `git archive HEAD` 生成（排除 `docs/archive`），`RELEASE-COPY.txt` 增加与 `SHA256SUMS.txt` 一致的“上传资产清单”；安装包 `VersionInfoProductTextVersion` 内嵌提交号。
+- 安装器双变体互斥：net6/net8 共用程序目录，安装前检测另一变体已安装则中文提示先卸载并中止（静默模式写日志中止）；卸载前改为先优雅关闭安装目录下实例、等待 5 秒超时再强杀（Q-20）。
+- 发布脚本显式传入 `-p:SourceRevisionId=<git HEAD>`，确保增量构建后安装版 `ProductVersion` 内嵌提交号仍与当前提交一致；CI 增加 pwsh 7 与 Windows PowerShell 5.1 双脚本解析、BOM 检查、`version.ps1 validate` 与测试结果归档。
 
 ### 修复
 
@@ -38,8 +42,8 @@
 
 ### 测试
 
-- 双目标 Release 构建 0 警告 0 错误；全量单元/集成测试 **346 项通过（每目标 173 项）**。
-- 新增 27 项/目标：配置损坏安全加载与原子写（6）、写值有限数与 Float 溢出（4）、主站工作区连接/枚举/站号/倍率校验（12）、从站站号 1–247（3）、更新清单预发布版本拦截与数字版本解析（2）。
+- 双目标 Release 构建 0 警告 0 错误；全量单元/集成测试 **356 项通过（每目标 178 项）**。
+- 新增 32 项/目标（本轮新增 5 项/目标）：配置损坏安全加载与原子写（7，含语义异常不备份）、写值有限数与 Float 溢出（4）、主站工作区连接/枚举/站号/倍率校验与语义非法保留原文件（14）、从站站号 1–247 与加载保留原文件（3）、更新清单预发布版本拦截、数字版本解析与 TFM 通道选择（4）。
 - 原有 8 项/目标：错误码引导表（全部异常码 + 超时/CRC/拒连/链路/串口占用）、更新失败路径可读提示（404、断网、证书错误）、SHA256 不一致提示、准备失败清理临时目录、更新设置默认 HTTPS 清单地址与自动检查默认关闭。
 
 ## [1.2.0] - 2026-12-20

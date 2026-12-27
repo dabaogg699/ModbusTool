@@ -132,10 +132,22 @@ switch ($Command) {
 
         $released = @($state.released | Where-Object { $_.version -eq $current })
         if ($released.Count -gt 0) {
-            Write-Host "发布就绪: NO —— $current 已发布，需先执行 bump 提升版本。"
+            $tag = ""
+            try {
+                $tag = (& git -C (Get-RepoRoot) tag --list "v$current" 2>$null | Select-Object -First 1)
+            }
+            catch {
+                $tag = ""
+            }
+            if (-not [string]::IsNullOrWhiteSpace($tag)) {
+                Write-Host "发布就绪: NO —— $current 已登记 released 且已打 tag v$current，需先执行 bump 提升版本。"
+            }
+            else {
+                Write-Host "发布就绪: YES（预登记模式）—— $current 已在 version.json.released 中登记，可在干净提交上执行 scripts/publish.ps1 与 scripts/verify-release.ps1；发布完成后请 bump。"
+            }
         }
         else {
-            Write-Host "发布就绪: YES —— 可执行 scripts/publish.ps1。"
+            Write-Host "发布就绪: YES —— 可执行 scripts/publish.ps1（正式发布前请按两阶段 SOP 先提交 released 记录）。"
         }
     }
 }

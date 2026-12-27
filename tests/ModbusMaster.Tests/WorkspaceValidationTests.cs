@@ -1,5 +1,6 @@
 // © 2026 工控菜鸡刘 · ModbusTool · MIT License
 using ModbusCore.ByteConvert;
+using ModbusCore.Common;
 using ModbusCore.ModbusProtocol;
 
 namespace ModbusMaster.Tests;
@@ -152,6 +153,105 @@ public sealed class WorkspaceValidationTests
             "点位分组名称不能为空");
     }
 
+    [Fact]
+    public async Task SemanticInvalidWorkspaceFileIsPreservedOnLoad()
+    {
+        // 语义非法（端口 70000 / 字节序 99）不得被当作损坏文件移动或覆盖。
+        string path = TempWorkspacePath();
+        string json = """
+        {
+          "SchemaVersion": 1,
+          "Connection": { "Kind": "Tcp", "Host": "127.0.0.1", "Port": 70000 },
+          "Devices": [
+            {
+              "Name": "站1",
+              "UnitId": 1,
+              "PollIntervalMs": 1000,
+              "ReadBlocks": [
+                {
+                  "Name": "块",
+                  "Function": "ReadHoldingRegisters",
+                  "StartAddress": 0,
+                  "Quantity": 2,
+                  "Points": [ { "Name": "点", "DataType": "UInt16", "ByteOrder": 99 } ]
+                }
+              ]
+            }
+          ]
+        }
+        """;
+        string backupDirectory = Path.Combine(Path.GetTempPath(), $"workspace-backup-{Guid.NewGuid():N}");
+        try
+        {
+            await File.WriteAllTextAsync(path, json);
+            MasterWorkspaceManager manager = new();
+            ConfigValidationException exception = await Assert.ThrowsAsync<ConfigValidationException>(
+                () => SafeConfigLoader.LoadOrDefaultAsync(
+                    path,
+                    async (file, cancellationToken) =>
+                    {
+                        await manager.LoadAsync(file, cancellationToken);
+                        return manager.Current;
+                    },
+                    () => new MasterWorkspace(),
+                    backupDirectory: backupDirectory).AsTask());
+            Assert.Contains("TCP 端口必须在 1–65535 之间", exception.Message);
+            Assert.True(File.Exists(path));
+            Assert.Equal(json, await File.ReadAllTextAsync(path));
+            Assert.False(Directory.Exists(backupDirectory) && Directory.GetFiles(backupDirectory).Length > 0);
+        }
+        finally
+        {
+            DeleteIfExists(path);
+            if (Directory.Exists(backupDirectory))
+            {
+                Directory.Delete(backupDirectory, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task SemanticInvalidByteOrderIsConfigValidationException()
+    {
+        string path = TempWorkspacePath();
+        string json = """
+        {
+          "SchemaVersion": 1,
+          "Connection": { "Kind": "Tcp", "Host": "127.0.0.1", "Port": 502 },
+          "Devices": [
+            {
+              "Name": "站1",
+              "UnitId": 1,
+              "PollIntervalMs": 1000,
+              "ReadBlocks": [
+                {
+                  "Name": "块",
+                  "Function": "ReadHoldingRegisters",
+                  "StartAddress": 0,
+                  "Quantity": 2,
+                  "Points": [ { "Name": "点", "DataType": "UInt16", "ByteOrder": 99 } ]
+                }
+              ]
+            }
+          ]
+        }
+        """;
+        try
+        {
+            await File.WriteAllTextAsync(path, json);
+            MasterWorkspaceManager manager = new();
+            ConfigValidationException exception = await Assert.ThrowsAsync<ConfigValidationException>(
+                () => manager.LoadAsync(path).AsTask());
+            Assert.Contains("字节序无效", exception.Message);
+            Assert.True(File.Exists(path));
+            Assert.Equal(json, await File.ReadAllTextAsync(path));
+        }
+        finally
+        {
+            DeleteIfExists(path);
+        }
+    }
+
     private static MasterDevice CreateValidDevice() => new()
     {
         Name = "站1",
@@ -180,7 +280,7 @@ public sealed class WorkspaceValidationTests
         string path = TempWorkspacePath();
         try
         {
-            InvalidDataException exception = await Assert.ThrowsAsync<InvalidDataException>(
+            ConfigValidationException exception = await Assert.ThrowsAsync<ConfigValidationException>(
                 () => manager.SaveAsync(path).AsTask());
             Assert.Contains(expectedFragment, exception.Message);
             Assert.False(File.Exists(path));

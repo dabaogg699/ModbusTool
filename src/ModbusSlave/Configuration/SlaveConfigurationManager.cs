@@ -3,6 +3,7 @@ using System.Net;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using ModbusCore.ByteConvert;
+using ModbusCore.Common;
 
 namespace ModbusSlave;
 
@@ -111,14 +112,14 @@ public sealed class SlaveConfigurationManager
         ArgumentNullException.ThrowIfNull(configuration);
         if (configuration.SchemaVersion != 1)
         {
-            throw new NotSupportedException($"不支持的从站配置版本 {configuration.SchemaVersion}。");
+            throw new ConfigValidationException($"不支持的从站配置版本 {configuration.SchemaVersion}。");
         }
 
         if (configuration.Stations.Count == 0
             || configuration.Stations.Any(station => station.UnitId is 0 or > 247 || string.IsNullOrWhiteSpace(station.DataFilePath))
             || configuration.Stations.Select(station => station.UnitId).Distinct().Count() != configuration.Stations.Count)
         {
-            throw new InvalidDataException("从站站号必须在 1–247 之间、不能重复，且每个站号必须配置数据文件。");
+            throw new ConfigValidationException("从站站号必须在 1–247 之间、不能重复，且每个站号必须配置数据文件。");
         }
 
         if (!IPAddress.TryParse(configuration.TcpAddress, out _)
@@ -127,7 +128,7 @@ public sealed class SlaveConfigurationManager
             || configuration.BaudRate <= 0
             || configuration.DataBits is < 5 or > 8)
         {
-            throw new InvalidDataException("从站 TCP 或串口配置无效。");
+            throw new ConfigValidationException("从站 TCP 或串口配置无效。");
         }
 
         string[] parities = ["None", "Even", "Odd", "Mark", "Space"];
@@ -137,7 +138,7 @@ public sealed class SlaveConfigurationManager
             || !stopBits.Contains(configuration.StopBits, StringComparer.OrdinalIgnoreCase)
             || !encodings.Contains(configuration.SelectedEncoding, StringComparer.OrdinalIgnoreCase))
         {
-            throw new InvalidDataException("从站校验位、停止位或字符串编码配置无效。");
+            throw new ConfigValidationException("从站校验位、停止位或字符串编码配置无效。");
         }
 
         if (configuration.GridStartAddress is < 0 or > 65535
@@ -146,7 +147,7 @@ public sealed class SlaveConfigurationManager
             || !Enum.IsDefined(configuration.TableDataType)
             || !Enum.IsDefined(configuration.TableByteOrder))
         {
-            throw new InvalidDataException("从站表格范围、数据类型或字节序配置无效。");
+            throw new ConfigValidationException("从站表格范围、数据类型或字节序配置无效。");
         }
     }
 }

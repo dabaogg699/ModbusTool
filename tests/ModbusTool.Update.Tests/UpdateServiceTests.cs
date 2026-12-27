@@ -57,7 +57,76 @@ public sealed class UpdateServiceTests
         Assert.True(result.UpdateAvailable);
         Assert.Equal(new Version(1, 1, 0), result.LatestVersion);
         Assert.Equal(package.LongLength, result.Package.Size);
-        Assert.Equal(RuntimeInformation.OSArchitecture == Architecture.X86 ? "win-x86" : "win-x64", result.RuntimeIdentifier);
+        Assert.Equal(CurrentRuntimeIdentifier(), result.RuntimeIdentifier);
+    }
+
+    [Fact]
+    public async Task CheckSelectsChannelMatchingTargetFramework()
+    {
+        // Q-05 漏网：net6 客户端必须选 win-*-net6，不能拿到 Setup-net8。
+        byte[] package = CreatePackage();
+        string sha = Sha256(package);
+        string architecture = RuntimeInformation.OSArchitecture == Architecture.X86 ? "win-x86" : "win-x64";
+        UpdateManifest manifest = new()
+        {
+            Version = "1.1.0",
+            Packages = new Dictionary<string, UpdatePackage>(StringComparer.OrdinalIgnoreCase)
+            {
+                [architecture] = new UpdatePackage
+                {
+                    Url = "https://updates.example.test/net8-setup.exe",
+                    Sha256 = sha,
+                    Size = package.LongLength
+                },
+                [architecture + "-net6"] = new UpdatePackage
+                {
+                    Url = "https://updates.example.test/net6-setup.exe",
+                    Sha256 = sha,
+                    Size = package.LongLength
+                }
+            }
+        };
+        using UpdateService service = new(new FakeHandler(_ => JsonResponse(manifest)));
+
+        UpdateCheckResult result = await service.CheckAsync(
+            "https://updates.example.test/update.json",
+            new Version(1, 0, 0));
+
+#if NET6_0
+        Assert.Equal(architecture + "-net6", result.RuntimeIdentifier);
+        Assert.EndsWith("net6-setup.exe", result.Package.Url, StringComparison.Ordinal);
+#else
+        Assert.Equal(architecture, result.RuntimeIdentifier);
+        Assert.EndsWith("net8-setup.exe", result.Package.Url, StringComparison.Ordinal);
+#endif
+    }
+
+    [Fact]
+    public async Task CheckMissingRuntimeChannelHasReadableMessage()
+    {
+        byte[] package = CreatePackage();
+        string sha = Sha256(package);
+        string otherChannel = RuntimeInformation.OSArchitecture == Architecture.X86 ? "win-x64" : "win-x86";
+        UpdateManifest manifest = new()
+        {
+            Version = "1.1.0",
+            Packages = new Dictionary<string, UpdatePackage>(StringComparer.OrdinalIgnoreCase)
+            {
+                [otherChannel] = new UpdatePackage
+                {
+                    Url = "https://updates.example.test/app.zip",
+                    Sha256 = sha,
+                    Size = package.LongLength
+                }
+            }
+        };
+        using UpdateService service = new(new FakeHandler(_ => JsonResponse(manifest)));
+
+        InvalidDataException exception = await Assert.ThrowsAsync<InvalidDataException>(() => service.CheckAsync(
+            "https://updates.example.test/update.json",
+            new Version(1, 0, 0)));
+        Assert.Contains("不包含当前平台", exception.Message);
+        Assert.Contains(CurrentRuntimeIdentifier(), exception.Message);
     }
 
     [Fact]
@@ -219,8 +288,18 @@ public sealed class UpdateServiceTests
     private static UpdateCheckResult CreateCheckResult(byte[] package, string sha256)
     {
         UpdateManifest manifest = CreateManifest(package, sha256);
-        string rid = RuntimeInformation.OSArchitecture == Architecture.X86 ? "win-x86" : "win-x64";
+        string rid = CurrentRuntimeIdentifier();
         return new UpdateCheckResult(true, new Version(1, 0, 0), new Version(1, 1, 0), manifest, manifest.Packages[rid], rid);
+    }
+
+    private static string CurrentRuntimeIdentifier()
+    {
+        string architecture = RuntimeInformation.OSArchitecture == Architecture.X86 ? "win-x86" : "win-x64";
+#if NET6_0
+        return architecture + "-net6";
+#else
+        return architecture;
+#endif
     }
 
     private static UpdateManifest CreateManifest(byte[] package, string sha256)
@@ -237,7 +316,9 @@ public sealed class UpdateServiceTests
             Packages = new Dictionary<string, UpdatePackage>(StringComparer.OrdinalIgnoreCase)
             {
                 ["win-x64"] = updatePackage,
-                ["win-x86"] = updatePackage
+                ["win-x86"] = updatePackage,
+                ["win-x64-net6"] = updatePackage,
+                ["win-x86-net6"] = updatePackage
             }
         };
     }

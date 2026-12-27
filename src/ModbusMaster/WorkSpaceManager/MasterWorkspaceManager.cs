@@ -2,6 +2,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using ModbusCore.ByteConvert;
+using ModbusCore.Common;
 using ModbusCore.ModbusProtocol;
 
 namespace ModbusMaster;
@@ -54,7 +55,7 @@ public sealed class MasterWorkspaceManager
     {
         MasterWorkspace workspace = await JsonSerializer.DeserializeAsync<MasterWorkspace>(
             stream, SerializerOptions, cancellationToken).ConfigureAwait(false)
-            ?? throw new InvalidDataException("The workspace file is empty.");
+            ?? throw new InvalidDataException("工作区文件为空。");
         Validate(workspace);
         return workspace;
     }
@@ -94,7 +95,7 @@ public sealed class MasterWorkspaceManager
         else
         {
             MasterWorkspace workspace = document.RootElement.Deserialize<MasterWorkspace>(SerializerOptions)
-                ?? throw new InvalidDataException("The workspace file is empty.");
+                ?? throw new InvalidDataException("工作区文件为空。");
             Validate(workspace);
             Current = workspace;
             ImportedLegacyConfiguration = null;
@@ -241,7 +242,7 @@ public sealed class MasterWorkspaceManager
         ArgumentNullException.ThrowIfNull(workspace);
         if (workspace.SchemaVersion != 1)
         {
-            throw new NotSupportedException($"不支持的工作区版本 {workspace.SchemaVersion}。");
+            throw new ConfigValidationException($"不支持的工作区版本 {workspace.SchemaVersion}。");
         }
 
         ValidateConnection(workspace.Connection);
@@ -250,7 +251,7 @@ public sealed class MasterWorkspaceManager
         {
             if (string.IsNullOrWhiteSpace(group.Name))
             {
-                throw new InvalidDataException("点位分组名称不能为空。");
+                throw new ConfigValidationException("点位分组名称不能为空。");
             }
         }
 
@@ -258,17 +259,17 @@ public sealed class MasterWorkspaceManager
         {
             if (device.UnitId is 0 or > 247)
             {
-                throw new InvalidDataException($"设备“{device.Name}”的站号必须在 1–247 之间。");
+                throw new ConfigValidationException($"设备“{device.Name}”的站号必须在 1–247 之间。");
             }
 
             if (device.PollIntervalMs < 1)
             {
-                throw new InvalidDataException($"设备“{device.Name}”的轮询间隔必须大于等于 1 ms。");
+                throw new ConfigValidationException($"设备“{device.Name}”的轮询间隔必须大于等于 1 ms。");
             }
 
             if (device.PollOffsetMs is < 0 or > 60000)
             {
-                throw new InvalidDataException($"设备“{device.Name}”的轮询偏移必须在 0–60000 ms 之间。");
+                throw new ConfigValidationException($"设备“{device.Name}”的轮询偏移必须在 0–60000 ms 之间。");
             }
 
             foreach (MasterReadBlock block in device.ReadBlocks ?? [])
@@ -278,7 +279,7 @@ public sealed class MasterWorkspaceManager
                     or ModbusFunction.ReadHoldingRegisters
                     or ModbusFunction.ReadInputRegisters))
                 {
-                    throw new InvalidDataException($"读取块“{block.Name}”的功能码不是读取类功能码。");
+                    throw new ConfigValidationException($"读取块“{block.Name}”的功能码不是读取类功能码。");
                 }
 
                 try
@@ -287,37 +288,37 @@ public sealed class MasterWorkspaceManager
                 }
                 catch (ModbusProtocolException exception)
                 {
-                    throw new InvalidDataException($"读取块“{block.Name}”的地址或数量无效：{exception.Message}", exception);
+                    throw new ConfigValidationException($"读取块“{block.Name}”的地址或数量无效：{exception.Message}", exception);
                 }
 
                 bool isRegisterBlock = block.Function is ModbusFunction.ReadHoldingRegisters
                     or ModbusFunction.ReadInputRegisters;
                 if (!isRegisterBlock && block.Points is { Count: > 0 })
                 {
-                    throw new InvalidDataException("数值点位只能添加到保持寄存器或输入寄存器读取块。");
+                    throw new ConfigValidationException("数值点位只能添加到保持寄存器或输入寄存器读取块。");
                 }
 
                 foreach (MasterDataPoint point in block.Points ?? [])
                 {
                     if (!Enum.IsDefined(point.DataType))
                     {
-                        throw new InvalidDataException($"点位“{point.Name}”的数据类型无效。");
+                        throw new ConfigValidationException($"点位“{point.Name}”的数据类型无效。");
                     }
 
                     if (!Enum.IsDefined(point.ByteOrder))
                     {
-                        throw new InvalidDataException($"点位“{point.Name}”的字节序无效。");
+                        throw new ConfigValidationException($"点位“{point.Name}”的字节序无效。");
                     }
 
                     if (!double.IsFinite(point.Scale) || !double.IsFinite(point.Offset))
                     {
-                        throw new InvalidDataException($"点位“{point.Name}”的倍率或偏移量必须是有限数值。");
+                        throw new ConfigValidationException($"点位“{point.Name}”的倍率或偏移量必须是有限数值。");
                     }
 
                     int registerCount = RegisterConverter.GetRegisterCount(point.DataType);
                     if (point.AddressOffset + registerCount > block.Quantity)
                     {
-                        throw new InvalidDataException($"点位“{point.Name}”超出所属读取块的寄存器范围。");
+                        throw new ConfigValidationException($"点位“{point.Name}”超出所属读取块的寄存器范围。");
                     }
                 }
             }
@@ -328,41 +329,41 @@ public sealed class MasterWorkspaceManager
     {
         if (connection is null)
         {
-            throw new InvalidDataException("工作区缺少连接配置。");
+            throw new ConfigValidationException("工作区缺少连接配置。");
         }
 
         if (!Enum.IsDefined(connection.Kind))
         {
-            throw new InvalidDataException("连接类型无效。");
+            throw new ConfigValidationException("连接类型无效。");
         }
 
         if (connection.Kind == MasterConnectionKind.Tcp)
         {
             if (string.IsNullOrWhiteSpace(connection.Host))
             {
-                throw new InvalidDataException("TCP 主机地址不能为空。");
+                throw new ConfigValidationException("TCP 主机地址不能为空。");
             }
 
             if (connection.Port is < 1 or > 65535)
             {
-                throw new InvalidDataException("TCP 端口必须在 1–65535 之间。");
+                throw new ConfigValidationException("TCP 端口必须在 1–65535 之间。");
             }
         }
         else
         {
             if (string.IsNullOrWhiteSpace(connection.PortName))
             {
-                throw new InvalidDataException("串口名称不能为空。");
+                throw new ConfigValidationException("串口名称不能为空。");
             }
 
             if (connection.BaudRate <= 0)
             {
-                throw new InvalidDataException("串口波特率必须为正整数。");
+                throw new ConfigValidationException("串口波特率必须为正整数。");
             }
 
             if (connection.DataBits is < 5 or > 8)
             {
-                throw new InvalidDataException("串口数据位必须在 5–8 之间。");
+                throw new ConfigValidationException("串口数据位必须在 5–8 之间。");
             }
 
             string[] parities = ["None", "Even", "Odd", "Mark", "Space"];
@@ -370,28 +371,28 @@ public sealed class MasterWorkspaceManager
             if (!parities.Contains(connection.Parity, StringComparer.OrdinalIgnoreCase)
                 || !stopBits.Contains(connection.StopBits, StringComparer.OrdinalIgnoreCase))
             {
-                throw new InvalidDataException("串口校验位或停止位配置无效。");
+                throw new ConfigValidationException("串口校验位或停止位配置无效。");
             }
         }
 
         if (connection.ResponseTimeoutMs <= 0)
         {
-            throw new InvalidDataException("响应超时（ms）必须大于 0。");
+            throw new ConfigValidationException("响应超时（ms）必须大于 0。");
         }
 
         if (connection.RetryCount < 0 || connection.RetryDelayMs < 0)
         {
-            throw new InvalidDataException("重试次数与重试间隔不能为负数。");
+            throw new ConfigValidationException("重试次数与重试间隔不能为负数。");
         }
 
         if (connection.ReconnectDelayMs < 0 || connection.FrameIntervalMs < 0)
         {
-            throw new InvalidDataException("重连间隔与帧间隔不能为负数。");
+            throw new ConfigValidationException("重连间隔与帧间隔不能为负数。");
         }
 
         if (connection.QueueCapacity < 1)
         {
-            throw new InvalidDataException("命令队列容量必须大于等于 1。");
+            throw new ConfigValidationException("命令队列容量必须大于等于 1。");
         }
     }
 }

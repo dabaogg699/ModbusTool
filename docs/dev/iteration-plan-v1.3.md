@@ -1,22 +1,22 @@
 # ModbusTool 后续阶段迭代规划（2026-12-27 修订版 v2）
 
 - 依据：`docs/dev/v1.2.1-quality-report.md`（含 §9–§14 增量修订）、`docs/ModbusTool优化计划评审与迭代摘要.md`（G15–G17）、`docs/dev/update-signing-design.md`
-- 当前基线：`version.json.current = 1.2.1`（未发版，`released` 最新 `1.1.9`）；本地已提交 3 个基线 commit（`7125f26`、`a3de18f`、`5a3ecf7`），本轮质量修复在后续提交中；双目标测试 346 项通过；`publish/` 已重打 1.2.1 并通过 `verify-release.ps1`（`-NoRegister`）。
+- 当前基线：`version.json.current = 1.2.1`（两阶段发布提交已预登记 `released`，尚未打 tag/上传）；本地提交至发布提交；双目标测试 **356 项通过（每目标 178）**；`publish/` 在干净发布提交上重打并通过增强 `verify-release.ps1` 与 `test-verify-release.ps1` 变异测试（详见质量报告 §15）。
 - 节奏原则：A/B 合并为“收口 + 热修”窗口；C 拆 C1/C2 两个可独立发布批次；C 之后按门禁顺延、不按日历硬赶；每批次必须走完固定验收门禁。
 
 ## 1. 优先级排序
 
 | 优先级 | 事项 | 来源 | 目标批次 | 状态 / 理由 |
 |---|---|---|---|---|
-| P0-1 | 推送本地提交并确认双目标 CI 绿；按 prerelease 顺序完成 U3/U4 与安装卸载；转正式并登记 `released` | Q-18/Q-26 | v1.2.1 收口 | 本地 commit/重打/校验已完成；**当前网络重置且 `gh` 未登录，push/上传受阻** |
-| P0-2 | 配置损坏安全加载统一管线 + 校验左移（Q-01～Q-05、Q-07、Q-08、Q-13、Q-15、Q-19、Q-20） | 质量报告/增量评审 | v1.2.1 | **已完成并复测**：SafeConfigLoader、AtomicFile、346 项测试、安装器 `[UninstallRun]` |
-| P0-3 | 产物校验与发布 SOP：`verify-release.ps1`、`RELEASE-COPY`、累积 Release Notes | Q-26 | v1.2.1 | 脚本已完成并 2494 项检查通过；SOP 见 §4 |
+| P0-1 | 推送本地提交并确认双目标 CI 绿；按 prerelease 顺序完成 U3/U4（net8+net6）与安装卸载；转正式并打 tag | Q-18/Q-26 | v1.2.1 收口 | 本地发布提交/预登记/重打/校验已完成；**当前网络写请求被重置且 `gh` 未登录，push/上传受阻** |
+| P0-2 | 配置损坏安全加载统一管线 + 校验左移 + 语义异常分离（Q-01～Q-05、Q-07、Q-08、Q-13、Q-15、Q-19、Q-20；独立核验问题见质量报告 §15） | 质量报告/增量评审 | v1.2.1 | **已完成并复测**：SafeConfigLoader/ConfigValidationException、AtomicFile、356 项测试、安装器卸载优雅关闭与双变体互斥 |
+| P0-3 | 产物校验与发布 SOP：`verify-release.ps1`（PS5.1 兼容 + 产物=提交硬检查）、变异测试、`RELEASE-COPY` 上传资产清单、两阶段发布 | Q-26 | v1.2.1 | 脚本已完成并通过变异测试；SOP 见 §4 |
 | P0-4 | 崩溃兜底（Q-21）：同步 Flush → 中文对话框 → 可选 minidump | 增量评审 | v1.2.2 | 硬崩溃丢最后日志、无用户提示 |
 | P0-5 | 从站 `data.bin` 滚动备份（Q-24） | 增量评审 | v1.2.2 | 断电/损坏丢全部寄存器现值 |
 | P0-6 | 从站错误引导 + USB-485 排查清单 + 时间约定收口（Q-06/Q-25）；Q-09～Q-16 低项清理 | 质量报告 | v1.2.2 | 与主站引导表对齐；清单文档成本低 |
 | P0-7 | 测试证据补齐：W7 2h 浸泡脚本化、G12 T1/T2/T6 复验、Win10/高 DPI 实机冒烟、GUI 冒烟脚本 `qa-smoke.ps1` | Q-17/增量评审 | v1.2.2 | 关闭历史证据缺口，减少重复人工 |
 | P1-1 | C1：多会话四件套（趋势 `PointId` 重映射含 Q-11、主题持久化、全会话布局、串口租约加锁）+ `CancelAll` 竞态 + `ConnectionState` 状态机 | 原计划 G15/增量评审 | v1.3.0 | 多会话隔离与生命周期是主站核心卖点 |
-| P1-2 | C1 安全前置：更新清单 Ed25519 签名实现（客户端验签失败拒绝更新）+ Authenticode 流程脚本化 | Q-22 | v1.3.0 | 静默更新（G17）前的硬门禁 |
+| P1-2 | C1 安全前置：更新清单/SUMS 的 ECDSA P-256 签名实现（P1363 64 字节、BCL 零依赖，客户端验签失败拒绝更新）+ Authenticode 流程脚本化 | Q-22 | v1.3.0 | 静默更新（G17）前的硬门禁；方案已拍板见签名设计文档 |
 | P1-3 | C1 写入安全：广播/批量/浮点异常值二次确认 + 操作审计日志 | Q-23 | v1.3.0 | 工业可追溯性，直接喂给 G16 取证包 |
 | P1-4 | C2：一键本机环回（进程编排）+ 首启向导（选角色 → 拉起对端 → 3 步环回） | 原计划 G15/增量评审 | v1.3.1 | 首次成功率与 README 固定脚本 |
 | P1-5 | C2：RTU 测试补齐——串口抽象 mock 单测为主，虚拟串口少量集成测试为可选 CI job（安装失败即 skip） | 原计划 G15/决策 4 | v1.3.1 | RTU 现场高频故障链路；规避 Win11 驱动签名拖垮 CI |
@@ -31,14 +31,14 @@
 ## 2. 核心功能规划（按批次）
 
 ### 阶段 A+B：收口 + 热修（v1.2.1 → v1.2.2，2026-12-28 ～ 2027-01-10）
-- **v1.2.1 收口**：推送本地 commit → CI 绿 → 最终提交上重打 `publish.ps1 -Installer` → `verify-release.ps1` → 上传 prerelease（含 `update-manifest.json`）→ 实测 U3/U4 与安装/卸载 → 转 latest → 登记 `version.json.released` 与 CHANGELOG 日期 → 合并 1.1.10/1.2.0/1.2.1 累积 Release Notes。
-- **v1.2.2 热修**：Q-21 崩溃兜底、Q-24 `data.bin` 滚动备份、Q-06 从站错误引导、Q-25 时间收口、Q-09～Q-16 低项；USB-485 排查清单进帮助；`qa-smoke.ps1` 与浸泡脚本落地并跑完 W7 2h；G12 T1/T2/T6 复验；Win10/高 DPI（125%/150%）实机截图归档。
-- 验收：346+ 新增测试全绿；双目标 0 警告 0 错误；U1–U8 全 PASS（含 prerelease 实测）；安装/卸载/升级干净；W7 2h 无单调增长；`verify-release.ps1` 0 失败；CI 绿。
+- **v1.2.1 收口**：两阶段发布提交（预登记 released + CHANGELOG 日期）→ 推送 → CI 绿 → 干净提交上 `publish.ps1 -Installer`（默认仅 zip）→ `verify-release.ps1` + `test-verify-release.ps1` → 上传 prerelease（按 `RELEASE-COPY.txt` 上传资产清单）→ 实测 net8 与 net6 两套 U3/U4 与安装/卸载/双变体互斥 → 转 latest 并打 tag → 合并 1.1.10/1.2.0/1.2.1 累积 Release Notes。
+- **v1.2.2 热修**：Q-21 崩溃兜底、Q-24 `data.bin` 带校验滚动备份、Q-06 从站错误引导、Q-25 时间收口、Q-09～Q-16 低项；多实例 Mutex、`backups/` 轮转、CSV GBK 兼容与公式注入防护、日志丢弃计数出口、App 层纯函数抽取测试；USB-485 排查清单进帮助；`qa-smoke.ps1` 与浸泡脚本落地并跑完 W7 2h；G12 T1/T2/T6 复验；Win10/高 DPI（125%/150%）实机截图归档。
+- 验收：356+ 新增测试全绿；双目标 0 警告 0 错误；U1–U8 全 PASS（含 prerelease 实测）；安装/卸载/升级干净且双变体互斥；W7 2h 无单调增长；`verify-release.ps1` 0 失败且变异测试全拦截；CI 绿。
 
 ### 阶段 C1：v1.3.0 多会话收口 + 安全前置
 - 多会话四件套：克隆工作区时重映射 `PointId` 与 `TrendSeriesStyles`（Q-11）；主题选择持久化；全会话布局/列宽保存；串口租约加锁与跨会话冲突提示。
 - `MasterCommandQueue.CancelAll` 竞态修复与停止/重启压力测试；引入显式 `ConnectionState` 枚举作为状态栏/健康面板唯一数据源。
-- 更新清单 Ed25519 签名实现：`UpdateManifest`/`UpdateService` 验签失败拒绝更新；`publish.ps1` 签名步骤；公钥内置；`verify-release.ps1` 校验签名。
+- 更新清单 ECDSA P-256 + SHA-256 签名实现：固定 IEEE P1363 64 字节；`algorithm`/`keyId` 白名单；口令保护 PKCS#8 私钥离线保存；`UpdateManifest`/`UpdateService` 验签失败拒绝更新；`publish.ps1` 同时签名 `update-manifest.json` 与 `SHA256SUMS.txt`；公钥内置；`verify-release.ps1` 校验两份签名；补旧版本合法签名重放降级测试与 v1.3.0 信任锚带外核对说明。
 - 写入安全：广播/批量/浮点异常值二次确认；操作审计日志（时间、会话、站号、功能码、地址、值、结果、来源）。
 - 验收：复制会话样式不丢；重启主题/布局恢复；双开主站抢串口有会话名提示；验签失败/缺失/篡改用例全绿；审计日志字段完整。
 
@@ -70,14 +70,14 @@
 
 > 每个批次若验收未过，优先顺延该批次，不把未验收内容并入下一批次。
 
-## 4. 发布 SOP（阶段 A 起固定执行）
+## 4. 发布 SOP（两阶段，阶段 A 起固定执行）
 
-1. 提交（按主题拆分）→ 推送 → 确认 GitHub Actions 双目标 build + test 绿；检查安装版 `ProductVersion` 的 commit sha 指向最终提交。
-2. 在最终提交上执行 `scripts\publish.ps1 -Installer`（清空 `publish/`、生成 Setup×2、Portable zip/7z、Source.zip、`update-manifest.json`、`SHA256SUMS.txt`、`RELEASE-COPY.txt`、登记 `released`）。
-3. 执行 `scripts\verify-release.ps1`，必须 0 失败。
-4. 创建 `v<版本>` prerelease，上传全部产物与 `update-manifest.json`、`SHA256SUMS.txt`、`RELEASE-COPY.txt`。
-5. 用 prerelease 资产实测 U3/U4 与安装/卸载（含运行中实例关闭），复验 README 1:1 走查。
-6. 转 latest 正式 Release；回填 `version.json.released`、CHANGELOG 日期与验收记录；Release Notes 合并自上次发布以来的全部版本条目。
+1. **发布提交**：提交代码与测试；在 `version.json.released` 预登记当前版本、补 CHANGELOG 日期与验收记录；确认 `git status --porcelain` 为空；推送并确认 GitHub Actions 双目标 build + test + PowerShell 双解析绿。
+2. **构建**：在干净发布提交上执行 `scripts\publish.ps1 -Installer`（默认仅 `.zip`，需要 `.7z` 才加 `-SevenZip`；默认不修改 `version.json`；源码包取自 `git archive HEAD` 并排除 `docs/archive`）。
+3. **校验**：执行 `scripts\verify-release.ps1`（PS 5.1 与 pwsh 7 均须可运行），必须 0 失败；执行 `scripts\test-verify-release.ps1`，全部变异必须被拦截。检查项含工作区干净、`version.json.released` 已登记、Setup/Portable 主程序 `ProductVersion=<版本>+<HEAD>`、Source.zip 与 HEAD 一致、SUMS/RELEASE-COPY/上传集合一致。
+4. **上传集合**：严格按 `RELEASE-COPY.txt` 的“上传资产清单”上传（与 `SHA256SUMS.txt` 完全一致：Setup×2、Portable zip×4、Source.zip、`update-manifest.json`、`SHA256SUMS.txt`；可选 7z；签名落地后含两份 `.sig`）。`RELEASE-COPY.txt` 仅作 Release Notes 草稿，不上传。
+5. **prerelease 实测**：创建 `v<版本>` prerelease，用资产实测 **net8 与 net6 两套 U3/U4**（net6 必须选到 `win-x64-net6`）、安装/卸载（含运行中实例优雅关闭）与双变体互斥（先装 net8 再装 net6 应被阻止），复验 README 1:1 走查。
+6. **转正式**：转 latest；打 tag 指向发布提交（`released` 已在提交内，无需回填）；Release Notes 合并自上次发布以来的全部版本条目；随后 `version.ps1 bump` 进入下一版本。
 7. 归档证据到 `docs/archive/acceptance/<批次>/`。
 
 ## 5. 固定质量门禁
@@ -85,8 +85,8 @@
 1. 双目标 Release 构建 0 警告 0 错误；全量测试通过；缺陷关闭必须带回归用例（注释标注 Q 编号）。
 2. README 快速上手 1:1 走查（net8/net6 各一次）；U 系列/新增 GUI 用例有截图或日志证据；Q 编号在 CHANGELOG/Release Notes 留痕，记录新增/重开/逃逸缺陷数。
 3. 10 分钟高频环回 + 发版前 2 小时浸泡脚本无人值守跑完并输出单调性结论。
-4. `version.ps1 validate` 通过；`publish.ps1 -Installer` 在最终提交上执行；`verify-release.ps1` 0 失败；Source.zip 不含 `.workbuddy`/`.box-agent`/`publish`/`bin`/`obj`/`docs/archive`。
-5. 安装包在干净环境安装/升级/卸载（含运行中实例）；`SHA256SUMS.txt` 与 `update-manifest.json` 校验一致。
+4. `version.ps1 validate` 通过；`publish.ps1 -Installer` 在干净发布提交上执行；`verify-release.ps1` 0 失败且 `test-verify-release.ps1` 变异测试全拦截；Source.zip 不含 `.workbuddy`/`.box-agent`/`publish`/`bin`/`obj`/`docs/archive` 且与 HEAD 一致。
+5. 安装包在干净环境安装/升级/卸载（含运行中实例优雅关闭、双变体互斥）；`SHA256SUMS.txt`、`RELEASE-COPY.txt` 上传清单与实际上传资产一致，`update-manifest.json` 校验一致且 net8/net6 通道分别指向正确产物。
 6. 证据归档并回填验收文档；`docs/dev/compatibility.md` 实机矩阵随批次更新。
 
 ## 6. 关键交付物说明
@@ -95,8 +95,8 @@
 |---|---|---|
 | 源码与测试 | `src/`、`tests/`（含参数化回归用例）；CI 配置与 trx 归档 | 每批 |
 | 发布产物 | `Setup/ModbusTool-v<版本>-Setup-net8.exe`、`Setup-...-net6.exe`；`Portable/...-fd|sc.zip|7z`；`Source.zip` | 每次发版 |
-| 更新资产 | `update-manifest.json`（v1.3.0 起附签名）、`SHA256SUMS.txt`、`RELEASE-COPY.txt` | 每次发版 |
-| 校验与发布脚本 | `scripts/verify-release.ps1`（已完成）、`scripts/qa-smoke.ps1`、`scripts/soak-test.ps1`、Release 自动化脚本（E） | A/B、E |
+| 更新资产 | `update-manifest.json`（v1.3.0 起附 `.sig`）、`SHA256SUMS.txt`（v1.3.0 起附 `.sig`）、`RELEASE-COPY.txt`（Release Notes 草稿，不上传） | 每次发版 |
+| 校验与发布脚本 | `scripts/verify-release.ps1`、`scripts/test-verify-release.ps1`（已完成）、`scripts/qa-smoke.ps1`、`scripts/soak-test.ps1`、Release 自动化脚本（E） | A/B、E |
 | 质量与验收 | `docs/dev/v1.2.1-quality-report.md`、`docs/dev/g1x-acceptance.md`、`docs/archive/acceptance/<批次>/` | 每批 |
 | 设计文档 | `docs/dev/update-signing-design.md`（已完成）；审计日志/连接状态机设计随 C1 补充 | A、C1 |
 | 用户文档 | `README.md`、`docs/user/manual.md`、`docs/help/*`、`docs/dev/build.md`、`docs/dev/compatibility.md`（含 USB-485 排查清单） | 随功能同步 |
@@ -106,7 +106,7 @@
 | 风险 | 等级 | 应对 |
 |---|---|---|
 | 网络/凭据不可用导致无法推送、CI 不绿、Release 资产无法上传 | 高 | 先本地 commit + `verify-release.ps1`；恢复网络后按 §4 顺序执行；U3/U4 以 prerelease 实测 |
-| 脏工作树构建导致 `ProductVersion` 的 commit sha 指向旧提交 | 中 | 发布 SOP 第 1 步强制“最终提交后再重打”；`verify-release.ps1` 可后续加 sha 一致性检查 |
+| 脏工作树构建导致 `ProductVersion` 的 commit sha 指向旧提交或产物≠提交 | 中 | 两阶段发布提交 + `publish.ps1` 干净工作区门禁 + `verify-release.ps1` 校验 Setup/Portable ProductVersion sha==HEAD、Source.zip==HEAD |
 | 更新链签名改造影响现有更新检查 | 中 | 设计文档定义 schema 版本与过渡策略；单测覆盖验签失败/缺失/篡改；先提醒+跳转稳定后再开静默替换 |
 | 一键环回拉起从站被杀软拦截或路径不一致 | 中 | 优先同目录/已安装产物；失败给出手动回退；记录日志 |
 | 虚拟串口驱动在 Win11 签名受限拖垮 CI | 中 | com0com 做成可选 job，安装失败即 skip；帧层用串口抽象 mock 做单测为主 |
@@ -120,15 +120,19 @@
 3. **更新策略**：静默更新维持“提醒+跳转”，但 manifest 签名/代码签名提前到 v1.3.x 作为 G17 前置硬门禁。
 4. **RTU/CI**：com0com 作为可选 job，安装失败即 skip；RTU 帧层以串口抽象 mock 单测为主；USB-485 排查清单提前到 v1.2.2。
 5. **ARM64**：仅做 Q-14 友好引导，不宣称支持；不在 ARM64 上承诺 USB-485 驱动兼容。
-6. **Release 自动化**：A 阶段先完整演练发布 SOP 并写成 checklist，E 阶段再做脚本自动化。
+6. **Release 自动化**：A 阶段先完整演练两阶段发布 SOP 并写成 checklist，E 阶段再做脚本自动化。
 7. **Q 编号留痕**：CHANGELOG/Release Notes 用 `(Q-xx)` 映射修复版本，每批次记录新增/重开/逃逸缺陷数。
+8. **签名算法（本轮拍板）**：选 ECDSA P-256 + SHA-256（BCL 内置零依赖），不选 Ed25519；固定 IEEE P1363 64 字节签名、算法/keyId 白名单、口令保护 PKCS#8 离线私钥、v1.3.0 信任锚带外核对、重放降级测试、同时签名 `SHA256SUMS.txt`、清单上限 1 MB。
+9. **发布流程（本轮拍板）**：两阶段发布（发布提交预登记 released → 干净提交构建 → verify/变异测试 → 上传 → 打 tag）；`publish.ps1` 默认不改 `version.json`、默认仅 zip；上传集合与 `SHA256SUMS.txt`/`RELEASE-COPY.txt` 三者同源，RELEASE-COPY 不上传。
+10. **安装器双变体（本轮拍板）**：net6/net8 共用程序目录，安装器检测另一变体已安装则提示先卸载并中止；不做目录隔离，避免破坏旧版升级路径与快捷方式。
+11. **异常分类（本轮拍板）**：物理损坏（JSON/IO/权限）→ 备份+默认回退；语义非法（`ConfigValidationException`）→ 保留原文件、不备份、中文提示引导修正。
 
 ## 9. “如果只做 5 件事”落实进度
 
 | # | 事项 | 状态 |
 |---|---|---|
-| 1 | 提交未提交改动 + `ci.yml`，推送确认 CI 绿 | **部分完成**：已拆 3 个本地 commit（含 CI）；push 因网络重置失败，CI 未运行 |
-| 2 | 统一 `SafeConfigLoader` 收口 Q-01/02/07/08 + 修 Q-03/04/05 + harness 转参数化测试 | **已完成**：新增 27 项/目标，346 项通过，运行实测通过 |
-| 3 | 补 F2/Q-19 README 趋势前置步骤 | **已完成**：README 第 4 步内联，补充 `backups` 目录 |
-| 4 | 用本机 ISCC 重打 1.2.1 全套 + `verify-release.ps1` + prerelease 顺序完成 U3/U4/安装卸载 | **部分完成**：全套已重打并校验通过；安装/卸载（含 Q-20 修复）实测通过；prerelease 上传与 U3/U4 因网络/认证受阻 |
-| 5 | 为更新 manifest 签名做方案设计 | **已完成**：`docs/dev/update-signing-design.md` |
+| 1 | 修发布前硬伤：verify BOM、net6 更新通道、安装器双变体互斥 | **已完成**：verify PS5.1/PS7 解析通过；net6 选 `win-*-net6` 并补测试；安装器阻断双变体覆盖并实测 |
+| 2 | 修异常分类：`ConfigValidationException` 保留原文件 | **已完成**：主/从站启动保留原文件、不备份、中文提示；Port=70000/ByteOrder=99/站号 0 测试通过 |
+| 3 | 理顺发布顺序与产物一致性 + verify 变异测试 | **已完成**：两阶段发布、显式 `-Register`、默认 ZIP、Source.zip 取自 HEAD、SUMS/RELEASE-COPY 同源、7 项变异测试 |
+| 4 | push → CI 绿 → prerelease → net8/net6 实测 U3/U4 + 安装卸载 | **受阻**：本地发布提交、重打、校验、安装/卸载与互斥实测已完成；push 写请求被重置、`gh` 未登录，CI/U3/U4/上传待网络恢复 |
+| 5 | 签名按 ECDSA P-256 出实现细则，v1.2.2 收 Q-21/Q-24/Q-06 + 脚本 | **部分完成**：签名设计已改为 ECDSA P-256 并补 6 细节；v1.2.2 热修与脚本排入下一批次 |

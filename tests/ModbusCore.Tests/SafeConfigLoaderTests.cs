@@ -152,6 +152,36 @@ public sealed class SafeConfigLoaderTests
     }
 
     [Fact]
+    public void ConfigValidationExceptionIsNotTreatedAsCorruption()
+    {
+        string root = CreateTempDirectory();
+        try
+        {
+            string path = Path.Combine(root, "slave-config.json");
+            string backupDirectory = Path.Combine(root, "backups");
+            const string json = "{\"Port\":70000}";
+            File.WriteAllText(path, json);
+            bool callbackCalled = false;
+
+            Assert.Throws<ConfigValidationException>(() => SafeConfigLoader.LoadOrDefault(
+                path,
+                _ => throw new ConfigValidationException("TCP 端口必须在 1–65535 之间"),
+                () => new SampleConfig { Name = "默认" },
+                (_, _, _) => callbackCalled = true,
+                backupDirectory));
+
+            Assert.True(File.Exists(path));
+            Assert.Equal(json, File.ReadAllText(path));
+            Assert.False(callbackCalled);
+            Assert.False(Directory.Exists(backupDirectory) && Directory.GetFiles(backupDirectory).Length > 0);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public void CreateBackupPathUsesLocalTimestampAndFileName()
     {
         string source = Path.Combine("C:\\data", "last.mbwork");

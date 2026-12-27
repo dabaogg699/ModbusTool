@@ -1,6 +1,7 @@
 ﻿// © 2026 工控菜鸡刘 · ModbusTool · MIT License
 using System.Text.Json;
 using ModbusCore.ByteConvert;
+using ModbusCore.Common;
 
 namespace ModbusSlave.Tests;
 
@@ -90,7 +91,7 @@ public sealed class SlaveConfigurationTests
         {
             await File.WriteAllTextAsync(filePath, "{ \"SchemaVersion\": 2 }");
             SlaveConfigurationManager manager = new();
-            await Assert.ThrowsAsync<NotSupportedException>(async () => await manager.LoadAsync(filePath));
+            await Assert.ThrowsAsync<ConfigValidationException>(async () => await manager.LoadAsync(filePath));
         }
         finally
         {
@@ -111,9 +112,12 @@ public sealed class SlaveConfigurationTests
             string json = $$"""{"SchemaVersion":1,"Stations":[{"UnitId":{{unitId}},"DataFilePath":"data.bin"}]}""";
             await File.WriteAllTextAsync(filePath, json);
             SlaveConfigurationManager manager = new();
-            InvalidDataException exception = await Assert.ThrowsAsync<InvalidDataException>(
+            ConfigValidationException exception = await Assert.ThrowsAsync<ConfigValidationException>(
                 async () => await manager.LoadAsync(filePath));
             Assert.Contains("1–247", exception.Message);
+            Assert.True(File.Exists(filePath));
+            Assert.Equal(json, await File.ReadAllTextAsync(filePath));
+            Assert.DoesNotContain(manager.Current.Stations, station => station.UnitId == unitId);
         }
         finally
         {

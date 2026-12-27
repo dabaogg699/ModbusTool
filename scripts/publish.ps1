@@ -23,10 +23,12 @@
     3. 对每个目标框架与模式执行 Release 发布；主从站共用同一程序目录，避免重复依赖。
     4. 剔除 PDB、多余多国语言资源与 Assets 副本，仅保留 zh-Hans。
     5. 写入 about.json，并附带 README、LICENSE、version.json 与 docs/help 离线帮助。
-    6. 生成 ZIP；检测到 7-Zip 时额外生成固实压缩 .7z，体积更小。
+    6. 默认仅生成标准 ZIP；指定 -SevenZip 且本机有 7-Zip 时额外生成固实压缩 .7z。
     7. 指定 -Installer 时调用 Inno Setup 生成 net8/net6 两个安装包（需本机已安装 Inno Setup 6）。
     8. 计算全部交付物 SHA256，写入 publish/SHA256SUMS.txt。
-    9. 上述步骤全部成功后，才把版本、日期、类型和摘要登记到 version.json 的 released。
+    9. 默认不改写 version.json；仅显式指定 -Register 时，在全部步骤成功后登记 released。
+       正式发布采用两阶段流程：先在发布提交中登记 version.json.released 与 CHANGELOG 日期，
+       再在该干净提交上执行本脚本、verify-release.ps1、上传并打 tag。
 
     前置校验失败时不会清空输出目录。开始发布后任一步骤失败都会立即中止且不登记 released；
     已清空或已生成的目录/压缩包不会自动回滚，重试前应检查输出。源码包使用系统临时目录暂存，
@@ -67,8 +69,18 @@
 .PARAMETER InnoSetupPath
     ISCC.exe 路径；留空时依次检查 PATH、Program Files 与 Program Files (x86)。
 
+.PARAMETER SevenZip
+    额外生成固实压缩 .7z（需本机已安装 7-Zip）；默认仅生成 Windows 原生可解的 .zip。
+
+.PARAMETER Register
+    全部构建成功后把版本写入 version.json.released（一步式发布/演练用）。默认不写入；
+    正式发布请在发布提交中预先登记 released，再在干净提交上构建与校验。
+
+.PARAMETER AllowDirty
+    允许在工作区不干净时继续（仅本地演练）；源码包始终取自 git HEAD，不包含未提交改动。
+
 .PARAMETER NoRegister
-    只验证构建与打包，不写入 version.json.released；用于发布演练，不用于正式交付。
+    兼容保留参数（等同于默认行为：不写入 version.json.released）。
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File scripts\publish.ps1
@@ -99,6 +111,12 @@ param(
 
     [switch]$Symbols,
 
+    [switch]$SevenZip,
+
+    [switch]$Register,
+
+    [switch]$AllowDirty,
+
     [switch]$NoRegister,
 
     [switch]$Installer,
@@ -128,12 +146,22 @@ if (-not [string]::IsNullOrWhiteSpace($Version) -and $Version -ne $resolvedVersi
     throw "命令行版本 $Version 与 version.json 的 current（$resolvedVersion）不一致；请先用 scripts/version.ps1 -Command bump 提升版本。"
 }
 
-# 发布前置校验：语义化格式、未重复发布、单调递增、构建属性同步、变更日志存在、项目内无版本覆盖。
+# 发布前置校验：语义化格式、单调递增、构建属性同步、变更日志存在、项目内无版本覆盖。
+# 两阶段发布允许当前版本已在 released 中预登记（发布提交），此时构建不再改写 version.json。
+$preRegistered = @($state.released | Where-Object { $_.version -eq $resolvedVersion }).Count -gt 0
 if (-not $InstallerOnly) {
-    $null = Assert-ReleaseReady $resolvedVersion
+    $null = Assert-ReleaseReady $resolvedVersion -AllowPreRegistered
 }
 $Version = $resolvedVersion
-Write-Host "发布前置校验通过，版本：$Version"
+if ($preRegistered) {
+    Write-Host "发布前置校验通过，版本：$Version（已在 version.json.released 预登记）"
+}
+else {
+    Write-Host "发布前置校验通过，版本：$Version（尚未预登记 released；正式发布请按两阶段 SOP 先提交登记）"
+}
+if ($NoRegister) {
+    Write-Host "提示：-NoRegister 已为默认行为（默认不写入 version.json.released）。"
+}
 
 $masterProject = Join-Path $root "src\ModbusMasterApp\ModbusMasterApp.csproj"
 $slaveProject = Join-Path $root "src\ModbusSlaveApp\ModbusSlaveApp.csproj"
@@ -158,6 +186,21 @@ try {
 }
 catch {
     $sourceRevision = ""
+}
+
+# 正式发布要求干净工作区：产物与 Source.zip 以 HEAD 为准，避免“产物 ≠ 提交”。
+if (-not $InstallerOnly) {
+    $workingTreeClean = $false
+    try {
+        $dirtyOutput = & git -C $root status --porcelain 2>$null
+        $workingTreeClean = ($LASTEXITCODE -eq 0) -and (@($dirtyOutput | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }).Count -eq 0)
+    }
+    catch {
+        $workingTreeClean = $false
+    }
+    if (-not $workingTreeClean -and -not $AllowDirty) {
+        throw "工作区不干净，已中止发布。请先在发布提交中提交 version.json.released 与 CHANGELOG 日期（两阶段发布 SOP），或使用 -AllowDirty 仅做本地演练。"
+    }
 }
 
 # 产物命名规范（G13 起）：
@@ -453,6 +496,7 @@ if ($InstallerOnly) {
                 "/DMinWindows=$($variant.MinWindows)" `
                 "/DRuntimeMajor=$($variant.RuntimeMajor)" `
                 "/DRuntimeName=$($variant.RuntimeName)" `
+                "/DSourceRevision=$sourceRevision" `
                 $installerScript
             if ($LASTEXITCODE -ne 0) {
                 throw "Inno Setup 编译失败：$outputBaseName.exe"
@@ -542,9 +586,13 @@ if ($InstallerOnly) {
     return
 }
 
-$sevenZip = Resolve-SevenZip
-if (-not $NoZip -and $null -eq $sevenZip) {
-    Write-Host "未检测到 7-Zip，仅生成标准 ZIP；安装 7-Zip 后可额外获得固实压缩 .7z。"
+# 默认仅生成 Windows 原生可解的 ZIP；-SevenZip 为可选附加格式。
+$sevenZipPath = $null
+if ($SevenZip) {
+    $sevenZipPath = Resolve-SevenZip
+    if ($null -eq $sevenZipPath) {
+        throw "已指定 -SevenZip，但未找到 7-Zip（7z.exe）。请安装 7-Zip 或去掉该参数。"
+    }
 }
 
 foreach ($variant in $variants) {
@@ -582,9 +630,9 @@ foreach ($variant in $variants) {
         Compress-Archive -Path (Join-Path $appDirectory "*") -DestinationPath $zipPath -CompressionLevel Optimal -Force
         $artifacts.Add($zipPath)
 
-        if ($null -ne $sevenZip) {
+        if ($null -ne $sevenZipPath) {
             $sevenPath = Join-Path $portableDirectory "$baseName.7z"
-            & $sevenZip a -t7z -mx=9 -m0=lzma2 -ms=on -mmt=on -bso0 -bsp0 $sevenPath (Join-Path $appDirectory "*") | Out-Null
+            & $sevenZipPath a -t7z -mx=9 -m0=lzma2 -ms=on -mmt=on -bso0 -bsp0 $sevenPath (Join-Path $appDirectory "*") | Out-Null
             if ($LASTEXITCODE -ge 2) {
                 throw "7-Zip 压缩失败：$sevenPath（退出码 $LASTEXITCODE）。"
             }
@@ -664,6 +712,7 @@ if ($Installer) {
             "/DMinWindows=$($variant.MinWindows)" `
             "/DRuntimeMajor=$($variant.RuntimeMajor)" `
             "/DRuntimeName=$($variant.RuntimeName)" `
+            "/DSourceRevision=$sourceRevision" `
             $installerScript
         if ($LASTEXITCODE -ne 0) {
             throw "Inno Setup 编译失败：$outputBaseName.exe"
@@ -677,33 +726,48 @@ if ($Installer) {
 }
 
 if (-not $NoZip) {
-    # 源码包：排除构建产物、发布目录、本地 IDE 缓存与 docs/archive 历史归档。
+    # 源码包：严格取自 git HEAD（已跟踪文件），排除 docs/archive 历史归档；
+    # 不复制工作区未跟踪/忽略文件，确保源码包与发布提交一致。
     $sourceZip = Join-Path $output "ModbusTool-v$Version-Source.zip"
     $sourceStage = Join-Path ([IO.Path]::GetTempPath()) "modbus-source-$([Guid]::NewGuid().ToString('N'))"
-    robocopy $root $sourceStage /E /XD bin obj .trae .vs .workbuddy .box-agent .box-agent-scratch .screenshots publish TestResults (Join-Path $root "docs\archive") /NFL /NDL /NJH /NJS /NP | Out-Null
-    # robocopy 0–7 均表示复制完成；8 及以上为失败，必须中止且不能登记发布。
-    if ($LASTEXITCODE -ge 8) {
-        throw "源码暂存失败，robocopy 退出码：$LASTEXITCODE。"
+    $headArchive = Join-Path ([IO.Path]::GetTempPath()) "modbus-head-$([Guid]::NewGuid().ToString('N')).zip"
+    New-Item -ItemType Directory -Force -Path $sourceStage | Out-Null
+    try {
+        & git -C $root archive --format=zip --output=$headArchive HEAD
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $headArchive)) {
+            throw "git archive HEAD 失败，无法生成源码包（退出码 $LASTEXITCODE）。"
+        }
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [IO.Compression.ZipFile]::ExtractToDirectory($headArchive, $sourceStage)
+        $archiveDir = Join-Path $sourceStage "docs\archive"
+        if (Test-Path -LiteralPath $archiveDir) {
+            Remove-Item -LiteralPath $archiveDir -Recurse -Force
+        }
     }
-    # robocopy 的 0–7 是成功状态；归零避免外层 PowerShell 将正常发布误报为失败。
-    $global:LASTEXITCODE = 0
+    finally {
+        if (Test-Path -LiteralPath $headArchive) {
+            Remove-Item -LiteralPath $headArchive -Force
+        }
+    }
 
-    # 只向暂存副本预写同一条发布记录，确保源码 ZIP 自包含；真实版本文件仍在全部成功后登记。
-    $releaseDate = Get-Date -Format "yyyy-MM-dd"
-    $releaseRecord = [pscustomobject]@{
-        version = $Version
-        date = $releaseDate
-        type = Get-ChangeType $Version @($state.released)
-        summary = $Summary
+    if (-not $preRegistered) {
+        # 未预登记时只向暂存副本预写发布记录，保证源码 ZIP 自包含；正式两阶段发布应在 HEAD 中已登记。
+        $releaseDate = Get-Date -Format "yyyy-MM-dd"
+        $releaseRecord = [pscustomobject]@{
+            version = $Version
+            date = $releaseDate
+            type = Get-ChangeType $Version @($state.released)
+            summary = $Summary
+        }
+        $stagedVersion = [ordered]@{
+            current = $Version
+            released = @($releaseRecord) + @($state.released)
+        }
+        [IO.File]::WriteAllText(
+            (Join-Path $sourceStage "version.json"),
+            ($stagedVersion | ConvertTo-Json -Depth 8),
+            $utf8)
     }
-    $stagedVersion = [ordered]@{
-        current = $Version
-        released = @($releaseRecord) + @($state.released)
-    }
-    [IO.File]::WriteAllText(
-        (Join-Path $sourceStage "version.json"),
-        ($stagedVersion | ConvertTo-Json -Depth 8),
-        $utf8)
 
     Compress-Archive -Path (Join-Path $sourceStage "*") -DestinationPath $sourceZip -CompressionLevel Optimal -Force
     Remove-Item -Path $sourceStage -Recurse -Force
@@ -719,6 +783,7 @@ if ($null -ne $manifestPath) {
 # 统一输出交付物大小与 SHA256，便于校验下载完整性；并生成 Release 展示文案。
 if ($artifacts.Count -gt 0) {
     $hashLines = New-Object System.Collections.Generic.List[string]
+    $artifactRelativeNames = New-Object System.Collections.Generic.List[string]
     Write-Host ""
     Write-Host "交付物："
     foreach ($artifact in ($artifacts | Sort-Object)) {
@@ -728,6 +793,7 @@ if ($artifacts.Count -gt 0) {
         $relativeName = $item.FullName.Substring($output.Length).TrimStart('\').Replace('\', '/')
         $size = "{0:N2} MB" -f ($item.Length / 1MB)
         $hashLines.Add(("{0}  {1}" -f $hash.Hash.ToLowerInvariant(), $relativeName))
+        $artifactRelativeNames.Add($relativeName)
         Write-Host ("  {0}  {1}  {2}" -f $relativeName, $size, $hash.Hash.ToLowerInvariant())
     }
 
@@ -737,24 +803,28 @@ if ($artifacts.Count -gt 0) {
 
     # Release 展示文案：按安装版/免安装版分组，含适用系统与运行时依赖，发布时直接复制。
     $releaseNoteLines = New-Object System.Collections.Generic.List[string]
-    $portableExtension = if ($null -ne $sevenZip) { '.7z' } else { '.zip' }
     $setupFiles = @(Get-ChildItem -Path $setupDirectory -Filter "ModbusTool-v$Version-Setup-*.exe" -ErrorAction SilentlyContinue)
     if ($setupFiles.Count -gt 0) {
         $releaseNoteLines.Add("📦 安装版（Setup，支持快捷方式、mbwork 文件关联、控制面板卸载）")
         foreach ($variant in $variants) {
             $releaseNoteLines.Add("- ModbusTool-v$Version-Setup-$($variant.ShortName).exe｜适用于 $($variant.TargetOs)，需要 $($variant.RuntimeName)")
         }
+        $releaseNoteLines.Add("说明：绝大多数用户选择 Setup-net8.exe；仅 Windows 7 SP1 或必须使用 .NET 6 的环境选择 Setup-net6.exe。两个变体共用同一程序目录，同一台机器只安装一个（安装器会检测并阻止重复安装）。")
         $releaseNoteLines.Add("")
     }
     $releaseNoteLines.Add("📦 免安装版（Portable，解压直接运行）")
     $releaseNoteLines.Add("✅ 轻量版（框架依赖-fd，推荐，体积小）")
     foreach ($variant in $variants) {
-        $releaseNoteLines.Add("- ModbusTool-v$Version-Portable-$($variant.ShortName)-fd$portableExtension｜$($variant.TargetOs)，依赖.NET$($variant.RuntimeMajor)")
+        $releaseNoteLines.Add("- ModbusTool-v$Version-Portable-$($variant.ShortName)-fd.zip｜$($variant.TargetOs)，依赖.NET$($variant.RuntimeMajor)")
     }
     $releaseNoteLines.Add("")
     $releaseNoteLines.Add("✅ 离线版（自包含-sc，自带运行时，裸机使用）")
     foreach ($variant in $variants) {
-        $releaseNoteLines.Add("- ModbusTool-v$Version-Portable-$($variant.ShortName)-sc$portableExtension｜$($variant.TargetOs)，无需预装运行时")
+        $releaseNoteLines.Add("- ModbusTool-v$Version-Portable-$($variant.ShortName)-sc.zip｜$($variant.TargetOs)，无需预装运行时")
+    }
+    if ($null -ne $sevenZipPath) {
+        $releaseNoteLines.Add("")
+        $releaseNoteLines.Add("另附同名 .7z 固实压缩包（可选，需 7-Zip 解压）。")
     }
     $releaseNoteLines.Add("")
     $releaseNoteLines.Add("📜 源码包")
@@ -762,7 +832,12 @@ if ($artifacts.Count -gt 0) {
         $releaseNoteLines.Add("- ModbusTool-v$Version-Source.zip")
     }
     $releaseNoteLines.Add("")
-    $releaseNoteLines.Add("校验文件：SHA256SUMS.txt")
+    $releaseNoteLines.Add("📤 上传资产清单（必须与 SHA256SUMS.txt 一致，缺一不可）")
+    foreach ($relativeName in $artifactRelativeNames) {
+        $releaseNoteLines.Add("- $relativeName")
+    }
+    $releaseNoteLines.Add("- SHA256SUMS.txt")
+    $releaseNoteLines.Add("说明：RELEASE-COPY.txt 仅为 Release Notes 草稿，不作为下载资产上传。")
 
     $releaseNoteFile = Join-Path $output "RELEASE-COPY.txt"
     [IO.File]::WriteAllLines($releaseNoteFile, $releaseNoteLines, $utf8)
@@ -774,11 +849,17 @@ if (Test-Path $staging) {
     Remove-Item -Path $staging -Recurse -Force
 }
 
-# 所有发布与打包步骤成功后才写入版本历史，保证版本号与发布日志一一对应；失败时已生成产物不自动回滚。
-if ($NoRegister) {
-    Write-Host "已指定 -NoRegister：本次仅验证构建与打包，不写入 version.json.released。"
+# 默认不改写 version.json；仅显式 -Register 时在全部步骤成功后写入版本历史（一步式/演练）。
+if ($Register) {
+    if ($preRegistered) {
+        Write-Host "version.json.released 已包含 $Version（两阶段预登记），无需重复登记。"
+    }
+    else {
+        $record = Add-ReleaseRecord $Version $Summary
+        Write-Host "已登记发布记录: $($record.version) ($($record.type), $($record.date))"
+        Write-Host "提示：version.json 已修改；请提交后再执行 scripts/verify-release.ps1 与打 tag（正式发布推荐两阶段预登记）。"
+    }
 }
 else {
-    $record = Add-ReleaseRecord $Version $Summary
-    Write-Host "已登记发布记录: $($record.version) ($($record.type), $($record.date))"
+    Write-Host "未指定 -Register：不修改 version.json（默认行为）。正式发布请在发布提交中预先登记 released。"
 }

@@ -1,5 +1,6 @@
 ﻿// © 2026 工控菜鸡刘 · ModbusTool · MIT License
 using ModbusCore.ByteConvert;
+using ModbusCore.Common;
 using ModbusCore.ModbusProtocol;
 
 namespace ModbusMaster.Tests;
@@ -80,7 +81,7 @@ public sealed class WorkspaceAndTrendTests
         };
         manager.Current.Devices.Add(new MasterDevice { ReadBlocks = [block] });
 
-        Assert.Throws<InvalidDataException>(() => manager.BuildPollSchedules());
+        Assert.Throws<ConfigValidationException>(() => manager.BuildPollSchedules());
     }
 
     [Fact]

@@ -49,25 +49,27 @@ Windows 7 需要预先安装 SP1 与系统补丁 KB2533623；串口功能受系�
 发布产物按 **Setup（安装版）** 与 **Portable（免安装版）** 分类，文件名格式为：
 
 ```text
-Setup/ModbusTool-v<版本>-Setup-net8.exe          # 安装版，Win10 1809+ / Win11，需 .NET 8 Runtime
+Setup/ModbusTool-v<版本>-Setup-net8.exe          # 安装版，Win10 1809+ / Win11，需 .NET 8 Runtime（绝大多数用户选这个）
 Setup/ModbusTool-v<版本>-Setup-net6.exe          # 安装版，Win7 SP1 ~ Win10，需 .NET 6 Runtime
-Portable/ModbusTool-v<版本>-Portable-net8-fd.7z  # 免安装框架依赖（fd），体积小，需 .NET 8 Runtime
-Portable/ModbusTool-v<版本>-Portable-net8-sc.7z  # 免安装自包含（sc），自带运行时，离线即用
-Portable/ModbusTool-v<版本>-Portable-net6-fd.7z  # 同上，net6 版本对应 Win7 SP1+
-Portable/ModbusTool-v<版本>-Portable-net6-sc.7z
+Portable/ModbusTool-v<版本>-Portable-net8-fd.zip # 免安装框架依赖（fd），体积小，需 .NET 8 Runtime
+Portable/ModbusTool-v<版本>-Portable-net8-sc.zip # 免安装自包含（sc），自带运行时，离线即用
+Portable/ModbusTool-v<版本>-Portable-net6-fd.zip # 同上，net6 版本对应 Win7 SP1+
+Portable/ModbusTool-v<版本>-Portable-net6-sc.zip
 ModbusTool-v<版本>-Source.zip                    # 源码包
-SHA256SUMS.txt                                   # 全部交付物 SHA256
-RELEASE-COPY.txt                                 # Release 页展示文案，可直接复制
+update-manifest.json                             # 应用内检查更新清单
+SHA256SUMS.txt                                   # 全部上传资产 SHA256
+RELEASE-COPY.txt                                 # Release Notes 草稿（不作为下载资产上传）
 ```
 
-> 同名 `.zip` 与 `.7z` 并存，`.7z` 为固实压缩，体积更小，推荐分发。
+> 免安装版默认提供 Windows 原生可解的 `.zip`；发布时可选附加同名 `.7z`（需 7-Zip 解压）。
 
 选择建议：
 
-- **普通用户**：优先使用安装包，自动创建开始菜单、卸载入口并检测运行时。
+- **绝大多数用户**：选择 **Setup-net8.exe**（Windows 10 1809+ / Windows 11），自动创建开始菜单、卸载入口并检测运行时。
+- **Windows 7 SP1 / 必须使用 .NET 6 的环境**：选择 **Setup-net6.exe** 或 Portable-net6-*。
+- **同一台机器只安装一个变体**：net8 与 net6 共用同一程序目录，安装器检测到另一变体已安装时会提示先卸载并中止，避免互相覆盖。
 - **已有 .NET 运行时**：使用框架依赖 ZIP，体积最小。
 - **离线或无法安装运行时**：使用自包含 ZIP，解压即用。
-- **Windows 7**：只能使用 net6 系列产物（Setup-net6 或 Portable-net6-*）。
 
 ## 用户数据存放位置
 

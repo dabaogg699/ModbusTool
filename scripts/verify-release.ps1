@@ -1,7 +1,7 @@
-# © 2026 工控菜鸡刘 · ModbusTool · MIT License
+﻿# © 2026 工控菜鸡刘 · ModbusTool · MIT License
 <#
 .SYNOPSIS
-    发布产物一键校验：重算哈希、比对 SHA256SUMS.txt / update-manifest.json / RELEASE-COPY.txt / Source.zip。
+    发布产物一键校验：重算哈希、比对清单、核对产物与 git HEAD 一致性。
 
 .DESCRIPTION
     发版前在 publish/ 上执行，替代人工逐项核对：
@@ -10,17 +10,26 @@
     3. SHA256SUMS.txt 中每条哈希重算一致，且与实际产物一一对应（无遗漏、无多余）。
     4. update-manifest.json 版本、通道、URL、SHA256、大小与本地产物一致。
     5. RELEASE-COPY.txt 覆盖全部交付物且版本号一致。
-    6. Source.zip 不含 .workbuddy/.box-agent/publish/bin/obj/docs/archive 等本地或构建内容，且内含当前版本发布记录。
+    6. Source.zip 不含本地/构建/历史归档内容，且与 git HEAD 已跟踪文件（除 docs/archive 与 version.json 外）清单和哈希一致。
+    7. 仓库工作区干净、version.json.released 已登记当前版本。
+    8. Setup 与 Portable 内主程序的 ProductVersion 提交号等于 git HEAD。
+
+    兼容 Windows PowerShell 5.1 与 PowerShell 7+（文件须保持 UTF-8 with BOM）。
 
 .PARAMETER PublishDirectory
     发布输出目录，默认仓库根目录下的 publish/。
 
 .PARAMETER Version
     期望版本；留空时读取 version.json 的 current。
+
+.PARAMETER SkipGitChecks
+    跳过 git 相关检查（工作区干净、released 预登记、ProductVersion 提交号、Source.zip 与 HEAD 一致）；
+    仅用于无 git 环境或本地演练。正式发布不得跳过。
 #>
 param(
     [string]$PublishDirectory = "",
-    [string]$Version = ""
+    [string]$Version = "",
+    [switch]$SkipGitChecks
 )
 
 $ErrorActionPreference = "Stop"
@@ -53,12 +62,118 @@ function Assert-True([bool]$condition, [string]$message) {
 function Get-Sha256([string]$path) {
     return (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
 }
+function Get-StreamSha256($stream) {
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $bytes = $sha.ComputeHash($stream)
+        return ([BitConverter]::ToString($bytes)).Replace('-', '').ToLowerInvariant()
+    }
+    finally {
+        $sha.Dispose()
+    }
+}
 function Get-RelativePath([string]$fullPath) {
     return $fullPath.Substring($publish.Length).TrimStart('\').Replace('\', '/')
+}
+function Get-ExpectedHeadFiles {
+    $files = @()
+    $output = & git -C $root -c core.quotepath=false ls-files 2>$null
+    if ($LASTEXITCODE -ne 0) {
+        return $null
+    }
+    foreach ($line in @($output)) {
+        $path = $line.ToString().Trim()
+        if ([string]::IsNullOrWhiteSpace($path)) { continue }
+        if ($path -like "docs/archive/*") { continue }
+        $files += $path.Replace('\', '/')
+    }
+    return $files
+}
+function Get-PortableProductVersions([string]$archivePath) {
+    $results = @()
+    $tempDir = Join-Path ([IO.Path]::GetTempPath()) ("mbverify-" + [Guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Force -Path $tempDir | Out-Null
+    try {
+        if ($archivePath -match '\.zip$') {
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            $archive = [System.IO.Compression.ZipFile]::OpenRead($archivePath)
+            try {
+                foreach ($entry in $archive.Entries) {
+                    if ($entry.Name -ieq "ModbusMaster.exe" -or $entry.Name -ieq "ModbusSlave.exe") {
+                        $target = Join-Path $tempDir $entry.Name
+                        [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $target, $true)
+                        $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($target)
+                        $results += [pscustomobject]@{ Name = $entry.Name; ProductVersion = $info.ProductVersion }
+                    }
+                }
+            }
+            finally {
+                $archive.Dispose()
+            }
+            return $results
+        }
+
+        if ($archivePath -match '\.7z$') {
+            $sevenZip = $null
+            foreach ($candidate in @(
+                (Join-Path $env:ProgramFiles "7-Zip\7z.exe"),
+                (Join-Path ${env:ProgramFiles(x86)} "7-Zip\7z.exe")
+            )) {
+                if ($candidate -and (Test-Path -LiteralPath $candidate)) {
+                    $sevenZip = $candidate
+                    break
+                }
+            }
+            if ($null -eq $sevenZip) {
+                Add-Failure "校验 .7z 需要 7-Zip（未找到 7z.exe）：$archivePath"
+                return $results
+            }
+            & $sevenZip x -y ("-o" + $tempDir) $archivePath "ModbusMaster.exe" "ModbusSlave.exe" -bso0 -bsp0 | Out-Null
+            foreach ($name in @("ModbusMaster.exe", "ModbusSlave.exe")) {
+                $target = Join-Path $tempDir $name
+                if (Test-Path -LiteralPath $target) {
+                    $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($target)
+                    $results += [pscustomobject]@{ Name = $name; ProductVersion = $info.ProductVersion }
+                }
+            }
+            return $results
+        }
+    }
+    finally {
+        if (Test-Path -LiteralPath $tempDir) {
+            Remove-Item -LiteralPath $tempDir -Recurse -Force
+        }
+    }
+    return $results
 }
 
 Write-Host "校验发布目录：$publish"
 Write-Host "期望版本：$Version"
+
+# 0. git 基线（正式发布必须干净且 released 已预登记）
+$headSha = ""
+if (-not $SkipGitChecks) {
+    try {
+        $headSha = ((& git -C $root rev-parse HEAD 2>$null) | Select-Object -First 1).ToString().Trim()
+    }
+    catch {
+        $headSha = ""
+    }
+    Assert-True (-not [string]::IsNullOrWhiteSpace($headSha)) "无法读取 git HEAD（可使用 -SkipGitChecks 跳过）"
+    $dirty = @()
+    try {
+        $dirty = @(& git -C $root status --porcelain 2>$null | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    }
+    catch {
+        $dirty = @("git status 失败")
+    }
+    Assert-True ($dirty.Count -eq 0) "git 工作区不干净，存在未提交改动：$($dirty -join '; ')"
+
+    $repoState = Get-Content -LiteralPath (Join-Path $root "version.json") -Raw -Encoding UTF8 | ConvertFrom-Json
+    Assert-True ($repoState.current -eq $Version) "仓库 version.json current 为 $($repoState.current)，期望 $Version"
+    $repoReleased = @($repoState.released | ForEach-Object { $_.version })
+    Assert-True ($repoReleased -contains $Version) "仓库 version.json.released 未登记 $Version（两阶段发布要求先提交 released 记录）"
+}
 
 # 1. 必需产物
 $setupNet8 = Join-Path $publish "Setup\ModbusTool-v$Version-Setup-net8.exe"
@@ -70,7 +185,7 @@ $portableFiles = @{}
 foreach ($variant in @("net8", "net6")) {
     foreach ($mode in @("fd", "sc")) {
         $base = Join-Path $publish "Portable\ModbusTool-v$Version-Portable-$variant-$mode"
-        $found = @("$base.zip", "$base.7z") | Where-Object { Test-Path -LiteralPath $_ }
+        $found = @(@("$base.zip", "$base.7z") | Where-Object { Test-Path -LiteralPath $_ })
         Assert-True ($found.Count -ge 1) "缺少免安装包：Portable/ModbusTool-v$Version-Portable-$variant-$mode.zip（或 .7z）"
         if ($found.Count -ge 1) {
             $portableFiles["$variant-$mode"] = $found[0]
@@ -164,6 +279,14 @@ if (Test-Path -LiteralPath $manifestPath) {
             Assert-True ((Get-Sha256 $localPath.FullName) -eq ([string]$package.sha256).ToLowerInvariant()) "清单 $channel SHA256 与产物不一致：$fileName"
             Assert-True ($localPath.Length -eq [long]$package.size) "清单 $channel 大小与产物不一致：$fileName（清单 $($package.size)，实际 $($localPath.Length)）"
         }
+        if ($packageNames -contains "win-x64") {
+            $fileNameX64 = Split-Path -Leaf ([string]$manifest.packages."win-x64".url)
+            Assert-True ($fileNameX64 -match "^ModbusTool-v$([regex]::Escape($Version))-(Setup-net8\.exe|Portable-net8-fd\.zip)$") "win-x64 通道应指向 Setup-net8.exe 或 Portable-net8-fd.zip：$fileNameX64"
+        }
+        if ($packageNames -contains "win-x64-net6") {
+            $fileNameNet6 = Split-Path -Leaf ([string]$manifest.packages."win-x64-net6".url)
+            Assert-True ($fileNameNet6 -match "^ModbusTool-v$([regex]::Escape($Version))-(Setup-net6\.exe|Portable-net6-fd\.zip)$") "win-x64-net6 通道应指向 Setup-net6.exe 或 Portable-net6-fd.zip：$fileNameNet6"
+        }
     }
     catch {
         Add-Failure "update-manifest.json 解析失败：$($_.Exception.Message)"
@@ -180,7 +303,6 @@ if (Test-Path -LiteralPath $releaseCopyPath) {
     foreach ($name in ($requiredNames | Sort-Object -Unique)) {
         Assert-True ($releaseText.Contains($name)) "RELEASE-COPY.txt 未列出交付物：$name"
     }
-    # 免安装包同时产出 .zip 与 .7z 时，Release 文案按检测到的 7-Zip 只推荐其中一种扩展名。
     foreach ($variant in @("net8", "net6")) {
         foreach ($mode in @("fd", "sc")) {
             $base = "ModbusTool-v$Version-Portable-$variant-$mode"
@@ -189,12 +311,35 @@ if (Test-Path -LiteralPath $releaseCopyPath) {
         }
     }
     Assert-True ($releaseText.Contains("SHA256SUMS.txt")) "RELEASE-COPY.txt 未提示校验文件 SHA256SUMS.txt"
+    foreach ($relative in $actualArtifacts) {
+        Assert-True ($releaseText.Contains($relative)) "RELEASE-COPY.txt 上传资产清单缺少：$relative"
+    }
+    Assert-True ($releaseText.Contains("RELEASE-COPY.txt 仅为 Release Notes 草稿")) "RELEASE-COPY.txt 缺少“不作为下载资产上传”说明"
     foreach ($match in [regex]::Matches($releaseText, 'ModbusTool-v([0-9][0-9A-Za-z.\-]*?)-(Setup|Portable|Source)')) {
         Assert-True ($match.Groups[1].Value -eq $Version) "RELEASE-COPY.txt 含有非当前版本文本：$($match.Value)"
     }
 }
 
-# 6. Source.zip：禁止本地/构建内容混入，校验内置版本记录
+# 6. Setup 与 Portable 内主程序 ProductVersion 提交号 == git HEAD
+if (-not $SkipGitChecks -and -not [string]::IsNullOrWhiteSpace($headSha)) {
+    $expectedProductVersion = "$Version+$headSha"
+    foreach ($setupPath in @($setupNet8, $setupNet6)) {
+        if (Test-Path -LiteralPath $setupPath) {
+            $actualVersion = ([Diagnostics.FileVersionInfo]::GetVersionInfo($setupPath).ProductVersion).Trim()
+            Assert-True ($actualVersion -eq $expectedProductVersion) "Setup ProductVersion 与 HEAD 不一致：$(Split-Path -Leaf $setupPath)（实际 $actualVersion，期望 $expectedProductVersion）"
+        }
+    }
+    foreach ($key in ($portableFiles.Keys | Sort-Object)) {
+        $portablePath = $portableFiles[$key]
+        $versions = @(Get-PortableProductVersions $portablePath)
+        Assert-True ($versions.Count -ge 1) "未能从免安装包读取主程序版本：$(Split-Path -Leaf $portablePath)"
+        foreach ($item in $versions) {
+            Assert-True ($item.ProductVersion.Trim() -eq $expectedProductVersion) "免安装包 $key 内 $($item.Name) ProductVersion 与 HEAD 不一致（实际 $($item.ProductVersion.Trim())，期望 $expectedProductVersion）"
+        }
+    }
+}
+
+# 7. Source.zip：禁止内容、与 git HEAD 清单/哈希一致
 if (Test-Path -LiteralPath $sourceZip) {
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $archive = $null
@@ -228,6 +373,76 @@ if (Test-Path -LiteralPath $sourceZip) {
             Assert-True ($zipVersion.current -eq $Version) "Source.zip 内 version.json current 为 $($zipVersion.current)，期望 $Version"
             $releasedVersions = @($zipVersion.released | ForEach-Object { $_.version })
             Assert-True ($releasedVersions -contains $Version) "Source.zip 内 version.json 未登记 released $Version"
+        }
+
+        if (-not $SkipGitChecks) {
+            # 与 git archive HEAD 的原始字节比对（不受工作区 CRLF/LF 转换影响）；排除 Source.zip 按约定不包含的 docs/archive。
+            $headZip = Join-Path ([IO.Path]::GetTempPath()) ("mbverify-head-" + [Guid]::NewGuid().ToString("N") + ".zip")
+            try {
+                & git -C $root archive --format=zip --output=$headZip HEAD 2>$null
+                if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $headZip)) {
+                    Add-Failure "无法生成 git archive HEAD 用于 Source.zip 一致性比对"
+                }
+                else {
+                    $headArchive = [System.IO.Compression.ZipFile]::OpenRead($headZip)
+                    try {
+                        $expectedHashes = @{}
+                        foreach ($headEntry in $headArchive.Entries) {
+                            $relative = $headEntry.FullName.Replace('\', '/')
+                            if ($relative -match '/$' -or $relative -like "docs/archive/*") { continue }
+                            $stream = $headEntry.Open()
+                            try {
+                                $expectedHashes[$relative] = Get-StreamSha256 $stream
+                            }
+                            finally {
+                                $stream.Dispose()
+                            }
+                        }
+
+                        $actualHashes = @{}
+                        foreach ($entry in $archive.Entries) {
+                            $relative = $entry.FullName.Replace('\', '/')
+                            if ($relative -match '/$') { continue }
+                            $stream = $entry.Open()
+                            try {
+                                $actualHashes[$relative] = Get-StreamSha256 $stream
+                            }
+                            finally {
+                                $stream.Dispose()
+                            }
+                        }
+
+                        $expectedWithoutVersion = @($expectedHashes.Keys | Where-Object { $_ -ne "version.json" } | Sort-Object)
+                        $actualWithoutVersion = @($actualHashes.Keys | Where-Object { $_ -ne "version.json" } | Sort-Object)
+                        $missing = @($expectedWithoutVersion | Where-Object { $actualWithoutVersion -notcontains $_ })
+                        $extra = @($actualWithoutVersion | Where-Object { $expectedWithoutVersion -notcontains $_ })
+                        Assert-True ($missing.Count -eq 0) "Source.zip 缺少 HEAD 已跟踪文件 $($missing.Count) 个：$(($missing | Select-Object -First 5) -join ', ')"
+                        Assert-True ($extra.Count -eq 0) "Source.zip 含非 HEAD 已跟踪文件 $($extra.Count) 个：$(($extra | Select-Object -First 5) -join ', ')"
+
+                        $hashMismatches = New-Object System.Collections.Generic.List[string]
+                        foreach ($relative in $expectedWithoutVersion) {
+                            if ($actualWithoutVersion -contains $relative -and $actualHashes[$relative] -ne $expectedHashes[$relative]) {
+                                $hashMismatches.Add($relative) | Out-Null
+                            }
+                        }
+                        Assert-True ($hashMismatches.Count -eq 0) "Source.zip 与 HEAD 文件内容不一致 $($hashMismatches.Count) 个：$(($hashMismatches | Select-Object -First 5) -join ', ')"
+
+                        $repoStateForZip = Get-Content -LiteralPath (Join-Path $root "version.json") -Raw -Encoding UTF8 | ConvertFrom-Json
+                        $repoHasRelease = @($repoStateForZip.released | Where-Object { $_.version -eq $Version }).Count -gt 0
+                        if ($repoHasRelease) {
+                            Assert-True ($actualHashes.ContainsKey("version.json") -and $expectedHashes.ContainsKey("version.json") -and $actualHashes["version.json"] -eq $expectedHashes["version.json"]) "Source.zip 内 version.json 与 HEAD 不一致（预登记发布提交应完全一致）"
+                        }
+                    }
+                    finally {
+                        $headArchive.Dispose()
+                    }
+                }
+            }
+            finally {
+                if (Test-Path -LiteralPath $headZip) {
+                    Remove-Item -LiteralPath $headZip -Force
+                }
+            }
         }
     }
     catch {

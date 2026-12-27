@@ -298,11 +298,18 @@ public sealed class UpdateService : IDisposable
             throw new PlatformNotSupportedException("ModbusTool 更新仅支持 Windows。");
         }
 
-        return RuntimeInformation.OSArchitecture switch
+        string runtimeIdentifier = RuntimeInformation.OSArchitecture switch
         {
             Architecture.X64 => "win-x64",
             Architecture.X86 => "win-x86",
             _ => throw new PlatformNotSupportedException($"当前系统架构 {RuntimeInformation.OSArchitecture} 没有可用更新包。")
         };
+
+        // net6 客户端（含 Win7 SP1）必须选择 -net6 通道，避免拿到无法安装的 net8 安装包（Q-05 漏网）。
+#if NET6_0
+        return runtimeIdentifier + "-net6";
+#else
+        return runtimeIdentifier;
+#endif
     }
 }

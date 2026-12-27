@@ -35,12 +35,16 @@
   #define RuntimeName ".NET 8 Desktop Runtime"
 #endif
 
+#ifndef SourceRevision
+  #define SourceRevision ""
+#endif
+
 #define MyAppName "ModbusTool"
 #define MyAppPublisher "工控菜鸡刘"
 #define MyAppURL "https://github.com/dabaogg699/ModbusTool"
 
 [Setup]
-; net6 与 net8 使用不同 AppId，避免同一台机器上两个安装包互相覆盖。
+; net6 与 net8 使用不同 AppId；两个变体共用同一程序目录，安装前检测另一变体并阻断，避免互相覆盖（发布前硬伤：双变体互斥）。
 #if AppVariant == "net6"
 AppId={{2C9A5E71-6B4D-4A83-8F0E-5D7C1B3A9E42}
 #else
@@ -48,6 +52,9 @@ AppId={{6D1B7F3E-3A5C-4C0E-9C2B-8F1D2A7E4B10}
 #endif
 AppName={#MyAppName}
 AppVersion={#AppVersion}
+#if SourceRevision != ""
+VersionInfoProductTextVersion={#AppVersion}+{#SourceRevision}
+#endif
 AppVerName={#MyAppName} {#AppVersion}
 AppPublisher={#MyAppPublisher}
 AppPublisherURL={#MyAppURL}
@@ -101,12 +108,29 @@ Filename: "{app}\ModbusMaster.exe"; Description: "启动 ModbusMaster"; Flags: n
 Filename: "{app}\ModbusSlave.exe"; Description: "启动 ModbusSlave"; Flags: nowait postinstall skipifsilent unchecked
 
 [UninstallRun]
-; Inno 的 CloseApplications 只覆盖安装阶段；卸载前先结束安装目录下运行中的主从站实例，避免文件占用残留（Q-20）。
-Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Command ""Get-Process -Name ModbusMaster,ModbusSlave -ErrorAction SilentlyContinue | Where-Object {{ $_.Path -like '{app}\*' } | Stop-Process -Force"""; Flags: runhidden waituntilterminated; RunOnceId: "StopRunningInstances"
+; Inno 的 CloseApplications 只覆盖安装阶段；卸载前先优雅关闭安装目录下运行中的主从站实例（保留现场），超时再强制结束（Q-20）。
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Command ""Get-Process -Name ModbusMaster,ModbusSlave -ErrorAction Ignore | Where-Object {{ try {{ $_.Path -like '{app}\*' } catch {{ $false } } | ForEach-Object {{ if ($_.CloseMainWindow()) {{ if (-not $_.WaitForExit(5000)) {{ $_.Kill() } } else {{ $_.Kill() } }; exit 0"""; Flags: runhidden waituntilterminated; RunOnceId: "StopRunningInstances"
 
 [Code]
 var
   DownloadPage: string;
+
+function IsOtherVariantInstalled(): Boolean;
+var
+  OtherAppId: String;
+  UninstallPath: String;
+begin
+#if AppVariant == "net6"
+  OtherAppId := '{6D1B7F3E-3A5C-4C0E-9C2B-8F1D2A7E4B10}_is1';
+#else
+  OtherAppId := '{2C9A5E71-6B4D-4A83-8F0E-5D7C1B3A9E42}_is1';
+#endif
+  UninstallPath := 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\' + OtherAppId;
+  Result := RegKeyExists(HKLM64, UninstallPath)
+    or RegKeyExists(HKLM32, UninstallPath)
+    or RegKeyExists(HKLM, UninstallPath)
+    or RegKeyExists(HKCU, UninstallPath);
+end;
 
 function RuntimeInstalled(const Major: string): Boolean;
 var
@@ -143,8 +167,21 @@ end;
 function InitializeSetup(): Boolean;
 var
   ErrorCode: Integer;
+  MessageText: String;
 begin
   Result := True;
+  if IsOtherVariantInstalled() then
+  begin
+    MessageText := '检测到本机已安装另一运行时版本的 ModbusTool（net6 / net8 共用同一程序目录）。' + #13#10 +
+      '请先在“应用和功能”中卸载已安装的版本，再安装本版本；同一台机器只需安装一个变体。';
+    if WizardSilent then
+      Log('检测到另一变体已安装，中止安装：' + MessageText)
+    else
+      MsgBox(MessageText, mbError, MB_OK);
+    Result := False;
+    Exit;
+  end;
+
   if RuntimeInstalled('{#RuntimeMajor}') then
     Exit;
 
