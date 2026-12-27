@@ -24,7 +24,7 @@
 - 统一配置损坏安全加载管线（`SafeConfigLoader`）：`slave-config.json`、`last.mbwork`、`update-settings.json`、`data.bin` 损坏时统一备份到 `%APPDATA%\ModbusTool\backups\<文件名>.corrupt-<本地时间戳>`、写 Warning 日志并回退默认值，有效配置随即原子写回，避免损坏文件被覆盖或每次启动重复报错。
 - 语义校验失败与物理损坏分离：新增 `ConfigValidationException`（端口越界、字节序无效、站号 0 等合法 JSON 但字段非法）；`SafeConfigLoader` 不将其视为损坏，主站/从站启动保留原文件、不备份、不自动覆盖，并给出中文提示引导修正；主站本次退出不覆盖原 `last.mbwork`。
 - 新增 `scripts/verify-release.ps1` 发布产物一键校验：重算全部产物哈希并比对 `SHA256SUMS.txt`、`update-manifest.json`、`RELEASE-COPY.txt` 与 `Source.zip` 内容（禁止 `.workbuddy`/`.box-agent`/`publish`/`bin`/`obj` 等混入）；文件保存为 UTF-8 with BOM 以兼容 Windows PowerShell 5.1；新增工作区干净、`version.json.released` 预登记、Setup/Portable 内主程序 `ProductVersion=<版本>+<HEAD>`、Source.zip 与 `git archive HEAD` 一致、上传资产集合一致检查；新增 `scripts/test-verify-release.ps1` 变异测试（篡改哈希/删除产物/改清单版本/去通道/注入禁止文件/改源码内容/根目录多余文件均须失败）。
-- 发布脚本两阶段化：默认不修改 `version.json`（仅显式 `-Register` 才登记），默认仅生成 `.zip`（`-SevenZip` 可选），工作区不干净默认中止，Source.zip 改由 `git archive HEAD` 生成（排除 `docs/archive`），`RELEASE-COPY.txt` 增加与 `SHA256SUMS.txt` 一致的“上传资产清单”；安装包 `VersionInfoProductTextVersion` 内嵌提交号。
+- 发布脚本两阶段化：不修改 `version.json`（移除 `-Register`/`-NoRegister` 与暂存副本预写分支），要求当前版本已在 `version.json.released` 预登记，否则默认拒绝构建；默认仅生成 `.zip`（`-SevenZip` 可选），工作区不干净默认中止，Source.zip 严格由 `git archive HEAD` 生成（排除 `docs/archive`，与 HEAD 共有文件子集一致），`RELEASE-COPY.txt` 增加与 `SHA256SUMS.txt` 一致的“上传资产清单”；安装包 `VersionInfoProductTextVersion` 内嵌提交号并补充 `VersionInfoVersion`（FileVersion）。
 - 安装器双变体互斥：net6/net8 共用程序目录，安装前检测另一变体已安装则中文提示先卸载并中止（静默模式写日志中止）；卸载前改为先优雅关闭安装目录下实例、等待 5 秒超时再强杀（Q-20）。
 - 发布脚本显式传入 `-p:SourceRevisionId=<git HEAD>`，确保增量构建后安装版 `ProductVersion` 内嵌提交号仍与当前提交一致；CI 增加 pwsh 7 与 Windows PowerShell 5.1 双脚本解析、BOM 检查、`version.ps1 validate` 与测试结果归档。
 
@@ -42,8 +42,11 @@
 
 ### 测试
 
-- 双目标 Release 构建 0 警告 0 错误；全量单元/集成测试 **358 项通过（每目标 179 项）**。
-- 新增 33 项/目标（本轮新增 6 项/目标）：配置损坏安全加载与原子写（7，含语义异常不备份）、写值有限数与 Float 溢出（4）、主站工作区连接/枚举/站号/倍率校验与语义非法保留原文件（14）、从站站号 1–247 与加载保留原文件（3）、更新清单预发布版本拦截、数字版本解析与 TFM 通道选择（4）、TCP 连接后立即关闭回归（1）。
+- 双目标 Release 构建 0 警告 0 错误；全量单元/集成测试 **368 项通过（每目标 184 项）**。
+- 新增 38 项/目标（本轮新增 11 项/目标）：配置损坏安全加载与原子写（7，含语义异常不备份）、写值有限数与 Float 溢出（4）、主站工作区连接/枚举/站号/倍率校验与语义非法保留原文件（14）、从站站号 1–247 与加载保留原文件（3）、更新清单预发布版本拦截/数字版本解析/TFM 通道选择/ARM64 回退（5）、TCP 连接后立即关闭回归（1）、主站退出保存闸门（3）、从站语义非法阻止保存（1）。
+- 主站语义非法后的退出覆盖保护标志改为可复位（`LastWorkspaceSaveGate`）：显式保存成功、重新加载有效工作区或重置默认模板后恢复退出自动保存，避免后续修改在退出时丢失。
+- 从站语义非法时启动增加中文模态提示；`SlaveConfigurationManager` 记录加载校验失败并阻止保存，避免临时默认配置覆盖原文件（新增测试锁定原文件字节不变）。
+- 更新通道兼容 ARM64：ARM64 机器通过 x64 模拟复用 `win-x64`/`win-x64-net6`；移除未发布的 x86 分支；Setup 补充 `VersionInfoVersion`（FileVersion）；README/构建文档明确当前仅“检查提醒 + 打开 Releases”，`UpdateService.PrepareAsync`/`ModbusTool.Updater` 为预留未接线能力，并标注客户端通道与手动下载资产。
 - 修复 `TcpTransport.StartReceiving` 并发缺陷：后台接收任务改为在锁内捕获局部变量，避免 `CloseAsync` 先清空字段导致偶发 `NullReferenceException`；修复日志切日测试对 +08:00 时区的硬编码依赖（改用本机时区偏移），避免 UTC CI 误报；主站手动命令插队测试改为 30 秒轮询间隔消除慢速 runner 时序抖动；CI 测试失败时从 TRX 输出失败用例与堆栈注解便于诊断。
 - 原有 8 项/目标：错误码引导表（全部异常码 + 超时/CRC/拒连/链路/串口占用）、更新失败路径可读提示（404、断网、证书错误）、SHA256 不一致提示、准备失败清理临时目录、更新设置默认 HTTPS 清单地址与自动检查默认关闭。
 

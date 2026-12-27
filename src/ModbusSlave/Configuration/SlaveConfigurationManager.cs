@@ -24,6 +24,9 @@ public sealed class SlaveConfigurationManager
 
     public bool LegacyImported { get; private set; }
 
+    /// <summary>最近一次加载是否因语义校验失败被拒绝；为 true 时禁止保存，避免默认配置覆盖原文件。</summary>
+    public bool LastLoadValidationFailed { get; private set; }
+
     public IReadOnlyList<string> LegacyCommunicationHistory { get; private set; } = [];
 
     public void MarkDirty() => IsDirty = true;
@@ -31,6 +34,7 @@ public sealed class SlaveConfigurationManager
     public async ValueTask LoadAsync(string filePath, CancellationToken cancellationToken = default)
     {
         ArgumentGuard.ThrowIfNullOrWhiteSpace(filePath);
+        LastLoadValidationFailed = false;
         string fullPath = Path.GetFullPath(filePath);
         await using FileStream stream = File.OpenRead(fullPath);
         using JsonDocument document = await JsonDocument.ParseAsync(
@@ -44,7 +48,7 @@ public sealed class SlaveConfigurationManager
                     "ModbusTool",
                     "runtime-cache");
             LegacySlaveConfiguration legacy = LegacySlaveConfigMigrator.Migrate(document.RootElement, baseDirectory);
-            Validate(legacy.Configuration);
+            ValidateOnLoad(legacy.Configuration);
             Current = legacy.Configuration;
             LegacyCommunicationHistory = legacy.CommunicationHistory;
             LegacyImported = true;
@@ -55,7 +59,7 @@ public sealed class SlaveConfigurationManager
         {
             SlaveConfiguration configuration = document.RootElement.Deserialize<SlaveConfiguration>(SerializerOptions)
                 ?? throw new InvalidDataException("从站配置文件为空。");
-            Validate(configuration);
+            ValidateOnLoad(configuration);
             Current = configuration;
             LegacyCommunicationHistory = [];
             LegacyImported = false;
@@ -68,6 +72,12 @@ public sealed class SlaveConfigurationManager
     {
         string? targetPath = filePath ?? FilePath;
         ArgumentGuard.ThrowIfNullOrWhiteSpace(targetPath);
+        if (LastLoadValidationFailed)
+        {
+            throw new ConfigValidationException(
+                "当前从站配置未通过加载校验，已阻止保存以保护原文件；请修正原配置文件后重启。");
+        }
+
         Validate(Current);
         string fullPath = Path.GetFullPath(targetPath);
         string? directory = Path.GetDirectoryName(fullPath);
@@ -105,6 +115,19 @@ public sealed class SlaveConfigurationManager
         FilePath = fullPath;
         IsDirty = false;
         LegacyImported = false;
+    }
+
+    private void ValidateOnLoad(SlaveConfiguration configuration)
+    {
+        try
+        {
+            Validate(configuration);
+        }
+        catch (ConfigValidationException)
+        {
+            LastLoadValidationFailed = true;
+            throw;
+        }
     }
 
     private static void Validate(SlaveConfiguration configuration)

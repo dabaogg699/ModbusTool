@@ -52,6 +52,7 @@ AppId={{6D1B7F3E-3A5C-4C0E-9C2B-8F1D2A7E4B10}
 #endif
 AppName={#MyAppName}
 AppVersion={#AppVersion}
+VersionInfoVersion={#AppVersion}
 #if SourceRevision != ""
 VersionInfoProductTextVersion={#AppVersion}+{#SourceRevision}
 #endif

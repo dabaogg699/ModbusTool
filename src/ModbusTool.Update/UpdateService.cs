@@ -71,6 +71,11 @@ public sealed class UpdateService : IDisposable
             runtimeIdentifier);
     }
 
+    /// <summary>
+    /// 预留能力：下载并解压“更新包 ZIP”。当前应用未接线（G14 仅检查提醒并打开 Releases 页面）；
+    /// 现有发布产物为 Setup exe 或含 ModbusMaster/ModbusSlave.exe 的 Portable zip，
+    /// 不满足本方法要求的“ZIP 内 ModbusTool.exe + ModbusTool.Updater.exe”契约，启用前须先定义更新包格式。
+    /// </summary>
     public async Task<PreparedUpdate> PrepareAsync(
         UpdateCheckResult checkResult,
         UpdateSettings settings,
@@ -298,11 +303,17 @@ public sealed class UpdateService : IDisposable
             throw new PlatformNotSupportedException("ModbusTool 更新仅支持 Windows。");
         }
 
-        string runtimeIdentifier = RuntimeInformation.OSArchitecture switch
+        return GetRuntimeIdentifier(RuntimeInformation.OSArchitecture);
+    }
+
+    internal static string GetRuntimeIdentifier(Architecture architecture)
+    {
+        // 仅发布 x64 产物；ARM64 机器通过 x64 模拟运行，复用 win-x64 通道。
+        string runtimeIdentifier = architecture switch
         {
             Architecture.X64 => "win-x64",
-            Architecture.X86 => "win-x86",
-            _ => throw new PlatformNotSupportedException($"当前系统架构 {RuntimeInformation.OSArchitecture} 没有可用更新包。")
+            Architecture.Arm64 => "win-x64",
+            _ => throw new PlatformNotSupportedException($"当前系统架构 {architecture} 没有可用更新包（仅支持 x64 与 ARM64 x64 模拟）。")
         };
 
         // net6 客户端（含 Win7 SP1）必须选择 -net6 通道，避免拿到无法安装的 net8 安装包（Q-05 漏网）。

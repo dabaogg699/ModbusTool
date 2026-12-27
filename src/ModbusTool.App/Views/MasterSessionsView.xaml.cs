@@ -17,7 +17,7 @@ public partial class MasterSessionsView : UserControl, IAsyncDisposable, INotify
     private int _sessionCounter;
     private bool _disposed;
     private MasterView? _current;
-    private bool _skipLastWorkspaceSave;
+    private readonly ModbusCore.Common.LastWorkspaceSaveGate _lastWorkspaceSaveGate = new();
 
     public MasterSessionsView()
     {
@@ -117,13 +117,14 @@ public partial class MasterSessionsView : UserControl, IAsyncDisposable, INotify
             try
             {
                 await session.ViewModel.OpenWorkspaceFileAsync(Services.AppDataPathHelper.LastWorkspaceFile);
+                _lastWorkspaceSaveGate.OnWorkspaceLoadedSuccessfully();
                 ValidateLoadedWorkspace(session.ViewModel, "上次工作区");
                 return;
             }
             catch (ModbusCore.Common.ConfigValidationException exception)
             {
                 // 语义非法（如端口越界、字节序无效）：保留原文件、不备份、不自动覆盖，提示用户修正字段。
-                _skipLastWorkspaceSave = true;
+                _lastWorkspaceSaveGate.OnValidationFailed();
                 App.Log.Write(ModbusCore.Common.ToolLogLevel.Warning, "界面",
                     $"上次工作区校验失败（{Services.AppDataPathHelper.LastWorkspaceFile}），已保留原文件并临时使用内置默认模板：{exception.Message}",
                     exception);
@@ -165,9 +166,9 @@ public partial class MasterSessionsView : UserControl, IAsyncDisposable, INotify
     {
         try
         {
-            if (_skipLastWorkspaceSave)
+            if (!_lastWorkspaceSaveGate.ShouldSave())
             {
-                // 上次工作区语义非法时保留原文件，避免退出时被临时默认模板覆盖。
+                // 上次工作区语义非法时保留原文件，避免退出时被临时默认模板覆盖；显式保存成功或重新加载后恢复。
                 return;
             }
 
@@ -204,6 +205,7 @@ public partial class MasterSessionsView : UserControl, IAsyncDisposable, INotify
         session.ViewModel.LoadClonedWorkspace(defaultWorkspace);
         session.ViewModel.RenameWorkspace("默认模板");
         ValidateLoadedWorkspace(session.ViewModel, "重置默认模板");
+        _lastWorkspaceSaveGate.OnWorkspaceLoadedSuccessfully();
         session.ViewModel.StatusMessage = "已重置为初始模板，可直接启动轮询";
     }
 
@@ -216,6 +218,7 @@ public partial class MasterSessionsView : UserControl, IAsyncDisposable, INotify
         }
 
         await session.ViewModel.OpenWorkspaceFileAsync(filePath);
+        _lastWorkspaceSaveGate.OnWorkspaceLoadedSuccessfully();
     }
 
     public void DuplicateCurrentSession()
@@ -311,6 +314,7 @@ public partial class MasterSessionsView : UserControl, IAsyncDisposable, INotify
             MessageBox.Show(portConflict, "串口已被占用", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
 
+        view.ViewModel.WorkspaceSaved += OnSessionWorkspaceSaved;
         _sessions.Add(view);
         SessionViewModels.Add(view.ViewModel);
         _current = view;
@@ -319,6 +323,9 @@ public partial class MasterSessionsView : UserControl, IAsyncDisposable, INotify
         CurrentViewChanged?.Invoke(view);
         return view;
     }
+
+    private void OnSessionWorkspaceSaved(object? sender, EventArgs e) =>
+        _lastWorkspaceSaveGate.OnSavedSuccessfully();
 
     private void RaiseSelectionChanged() =>
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SelectedViewModel)));

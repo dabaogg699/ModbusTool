@@ -26,9 +26,9 @@
     6. 默认仅生成标准 ZIP；指定 -SevenZip 且本机有 7-Zip 时额外生成固实压缩 .7z。
     7. 指定 -Installer 时调用 Inno Setup 生成 net8/net6 两个安装包（需本机已安装 Inno Setup 6）。
     8. 计算全部交付物 SHA256，写入 publish/SHA256SUMS.txt。
-    9. 默认不改写 version.json；仅显式指定 -Register 时，在全部步骤成功后登记 released。
-       正式发布采用两阶段流程：先在发布提交中登记 version.json.released 与 CHANGELOG 日期，
-       再在该干净提交上执行本脚本、verify-release.ps1、上传并打 tag。
+    9. 脚本不修改 version.json；正式发布采用两阶段流程：先在发布提交中登记
+       version.json.released 与 CHANGELOG 日期，再在该干净提交上执行本脚本、
+       verify-release.ps1、上传并打 tag。未预登记时默认拒绝构建，避免产出无法通过校验的源码包。
 
     前置校验失败时不会清空输出目录。开始发布后任一步骤失败都会立即中止且不登记 released；
     已清空或已生成的目录/压缩包不会自动回滚，重试前应检查输出。源码包使用系统临时目录暂存，
@@ -38,7 +38,7 @@
     可选的版本预期值，只能与 version.json 的 current 一致；不一致会在清空输出前中止。
 
 .PARAMETER Summary
-    成功发布后写入 released 的摘要，默认“见 CHANGELOG.md”。
+    保留参数（兼容旧调用）；两阶段发布直接读取已提交的 version.json.released 记录。
 
 .PARAMETER Runtime
     dotnet publish 的运行时标识（RID），默认 win-x64，同时用于产物文件名。
@@ -72,15 +72,8 @@
 .PARAMETER SevenZip
     额外生成固实压缩 .7z（需本机已安装 7-Zip）；默认仅生成 Windows 原生可解的 .zip。
 
-.PARAMETER Register
-    全部构建成功后把版本写入 version.json.released（一步式发布/演练用）。默认不写入；
-    正式发布请在发布提交中预先登记 released，再在干净提交上构建与校验。
-
 .PARAMETER AllowDirty
     允许在工作区不干净时继续（仅本地演练）；源码包始终取自 git HEAD，不包含未提交改动。
-
-.PARAMETER NoRegister
-    兼容保留参数（等同于默认行为：不写入 version.json.released）。
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File scripts\publish.ps1
@@ -89,7 +82,7 @@
     powershell -ExecutionPolicy Bypass -File scripts\publish.ps1 -Mode FrameworkDependent -Installer
 
 .NOTES
-    本脚本会执行真实发布并写入 released；仅做版本验证时请使用 scripts\version.ps1。
+    本脚本不修改 version.json；仅做版本验证时请使用 scripts\version.ps1。
     安装包需要 Inno Setup 6；WPF 不做裁剪（PublishTrimmed=false），避免主题资源与控件样式被误删。
 #>
 [CmdletBinding()]
@@ -113,11 +106,7 @@ param(
 
     [switch]$SevenZip,
 
-    [switch]$Register,
-
     [switch]$AllowDirty,
-
-    [switch]$NoRegister,
 
     [switch]$Installer,
 
@@ -153,15 +142,10 @@ if (-not $InstallerOnly) {
     $null = Assert-ReleaseReady $resolvedVersion -AllowPreRegistered
 }
 $Version = $resolvedVersion
-if ($preRegistered) {
-    Write-Host "发布前置校验通过，版本：$Version（已在 version.json.released 预登记）"
+if (-not $InstallerOnly -and -not $preRegistered) {
+    throw "版本 $Version 尚未在 version.json.released 预登记。两阶段发布要求先在发布提交中登记 released 与 CHANGELOG 日期并提交，再在干净提交上构建与校验。"
 }
-else {
-    Write-Host "发布前置校验通过，版本：$Version（尚未预登记 released；正式发布请按两阶段 SOP 先提交登记）"
-}
-if ($NoRegister) {
-    Write-Host "提示：-NoRegister 已为默认行为（默认不写入 version.json.released）。"
-}
+Write-Host "发布前置校验通过，版本：$Version（已在 version.json.released 预登记）"
 
 $masterProject = Join-Path $root "src\ModbusMasterApp\ModbusMasterApp.csproj"
 $slaveProject = Join-Path $root "src\ModbusSlaveApp\ModbusSlaveApp.csproj"
@@ -750,25 +734,6 @@ if (-not $NoZip) {
         }
     }
 
-    if (-not $preRegistered) {
-        # 未预登记时只向暂存副本预写发布记录，保证源码 ZIP 自包含；正式两阶段发布应在 HEAD 中已登记。
-        $releaseDate = Get-Date -Format "yyyy-MM-dd"
-        $releaseRecord = [pscustomobject]@{
-            version = $Version
-            date = $releaseDate
-            type = Get-ChangeType $Version @($state.released)
-            summary = $Summary
-        }
-        $stagedVersion = [ordered]@{
-            current = $Version
-            released = @($releaseRecord) + @($state.released)
-        }
-        [IO.File]::WriteAllText(
-            (Join-Path $sourceStage "version.json"),
-            ($stagedVersion | ConvertTo-Json -Depth 8),
-            $utf8)
-    }
-
     Compress-Archive -Path (Join-Path $sourceStage "*") -DestinationPath $sourceZip -CompressionLevel Optimal -Force
     Remove-Item -Path $sourceStage -Recurse -Force
     $artifacts.Add($sourceZip)
@@ -849,17 +814,4 @@ if (Test-Path $staging) {
     Remove-Item -Path $staging -Recurse -Force
 }
 
-# 默认不改写 version.json；仅显式 -Register 时在全部步骤成功后写入版本历史（一步式/演练）。
-if ($Register) {
-    if ($preRegistered) {
-        Write-Host "version.json.released 已包含 $Version（两阶段预登记），无需重复登记。"
-    }
-    else {
-        $record = Add-ReleaseRecord $Version $Summary
-        Write-Host "已登记发布记录: $($record.version) ($($record.type), $($record.date))"
-        Write-Host "提示：version.json 已修改；请提交后再执行 scripts/verify-release.ps1 与打 tag（正式发布推荐两阶段预登记）。"
-    }
-}
-else {
-    Write-Host "未指定 -Register：不修改 version.json（默认行为）。正式发布请在发布提交中预先登记 released。"
-}
+Write-Host "构建完成：version.json 未被修改（两阶段发布要求 released 已在发布提交中预登记）。"

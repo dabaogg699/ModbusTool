@@ -102,6 +102,18 @@ public sealed class UpdateServiceTests
     }
 
     [Fact]
+    public void RuntimeIdentifierMapsArm64ToX64EmulationChannel()
+    {
+#if NET6_0
+        Assert.Equal("win-x64-net6", UpdateService.GetRuntimeIdentifier(Architecture.Arm64));
+#else
+        Assert.Equal("win-x64", UpdateService.GetRuntimeIdentifier(Architecture.Arm64));
+#endif
+        Assert.Throws<PlatformNotSupportedException>(() => UpdateService.GetRuntimeIdentifier(Architecture.X86));
+        Assert.Throws<PlatformNotSupportedException>(() => UpdateService.GetRuntimeIdentifier(Architecture.Arm));
+    }
+
+    [Fact]
     public async Task CheckMissingRuntimeChannelHasReadableMessage()
     {
         byte[] package = CreatePackage();

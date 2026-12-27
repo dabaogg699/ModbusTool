@@ -436,10 +436,18 @@ public sealed class SlaveViewModel : ObservableObject, IAsyncDisposable
 
         if (validationFailed)
         {
-            warnings.Insert(0, $"从站配置校验失败：{validationMessage}（原文件未改动，已临时使用默认配置，请修正后重启或重新保存）。");
+            warnings.Insert(0, $"从站配置校验失败：{validationMessage}（原文件未改动，已临时使用默认配置并阻止保存，请修正后重启）。");
         }
 
         StatusMessage = warnings.Count == 0 ? "配置和寄存器持久化数据已加载" : string.Join(" ", warnings);
+        if (validationFailed)
+        {
+            System.Windows.MessageBox.Show(
+                $"从站配置校验失败，原文件未改动：\n{validationMessage}\n\n已临时使用默认配置，本次退出不会覆盖原文件，保存操作已暂时阻止。\n请修正配置文件后重启程序。",
+                "从站配置无效",
+                System.Windows.MessageBoxButton.OK,
+                System.Windows.MessageBoxImage.Warning);
+        }
     }
 
     private async Task ImportLegacyConfigAsync()

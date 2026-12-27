@@ -10,7 +10,7 @@
     3. SHA256SUMS.txt 中每条哈希重算一致，且与实际产物一一对应（无遗漏、无多余）。
     4. update-manifest.json 版本、通道、URL、SHA256、大小与本地产物一致。
     5. RELEASE-COPY.txt 覆盖全部交付物且版本号一致。
-    6. Source.zip 不含本地/构建/历史归档内容，且与 git HEAD 已跟踪文件（除 docs/archive 与 version.json 外）清单和哈希一致。
+    6. Source.zip 不含本地/构建/历史归档内容，且与 git archive HEAD 的共有文件子集（排除 docs/archive）清单与哈希一致；预登记发布提交的 version.json 字节一致。
     7. 仓库工作区干净、version.json.released 已登记当前版本。
     8. Setup 与 Portable 内主程序的 ProductVersion 提交号等于 git HEAD。
 
@@ -339,7 +339,7 @@ if (-not $SkipGitChecks -and -not [string]::IsNullOrWhiteSpace($headSha)) {
     }
 }
 
-# 7. Source.zip：禁止内容、与 git HEAD 清单/哈希一致
+# 7. Source.zip：禁止内容、与 git archive HEAD 共有文件子集（排除 docs/archive）清单/哈希一致
 if (Test-Path -LiteralPath $sourceZip) {
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $archive = $null

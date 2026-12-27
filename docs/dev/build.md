@@ -89,8 +89,11 @@ powershell -ExecutionPolicy Bypass -File scripts\publish.ps1 -Symbols
 | `-InnoSetupPath` | ISCC.exe 路径 |
 | `-NoZip` | 只保留解压目录 |
 | `-Symbols` | 单独生成 PDB 符号包 |
-| `-NoRegister` | 只验证构建与打包，不写入 `version.json.released` |
+| `-SevenZip` | 额外生成固实压缩 `.7z`（默认仅 Windows 原生可解的 `.zip`） |
+| `-AllowDirty` | 允许工作区不干净时继续（仅本地演练；源码包始终取自 `git archive HEAD`） |
 | `-DotnetPath` | 指定 dotnet 可执行文件 |
+
+> 两阶段发布：`publish.ps1` 不修改 `version.json`；执行前必须在发布提交中预登记 `version.json.released`（否则默认拒绝构建），`-Register` / `-NoRegister` 旧参数已移除。
 
 ### 4.1 两种发布模式
 
@@ -124,7 +127,12 @@ RELEASE-COPY.txt                                     # Release 页展示文案�
 update-manifest.json                                 # 更新清单（G14）：版本、SHA256 与 Release 资产地址
 ```
 
-更新清单由 `publish.ps1` 按实际产物生成，`packages` 提供 `win-x64`（优先 Setup-net8，缺失时回退 Portable-net8-fd.zip）、`win-x64-net6` 以及自包含通道；资产地址按 GitHub Release 标签 `v<版本>` 约定生成，发布时需将 `update-manifest.json` 一并上传到该 Release，应用内【检查更新】从 `releases/latest/download/update-manifest.json` 读取。
+更新清单由 `publish.ps1` 按实际产物生成，`packages` 提供 `win-x64`（优先 Setup-net8，缺失时回退 Portable-net8-fd.zip）、`win-x64-net6`（优先 Setup-net6，缺失时回退 Portable-net6-fd.zip）以及自包含通道；资产地址按 GitHub Release 标签 `v<版本>` 约定生成，发布时需将 `update-manifest.json` 一并上传到该 Release，应用内【检查更新】从 `releases/latest/download/update-manifest.json` 读取。
+
+通道说明：
+- **客户端通道**：net8 客户端请求 `win-x64`，net6 客户端请求 `win-x64-net6`，ARM64 机器通过 x64 模拟复用 `win-x64`/`win-x64-net6`。
+- **手动下载资产**：`win-x64-net8-selfcontained`、`win-x64-net6-selfcontained` 等 sc 键当前客户端不会请求，仅用于清单登记/人工下载；`-fd` 包只有在生成清单时对应 Setup 缺失才会写入上述客户端通道。
+- **更新形态**：当前应用内【检查更新】仅检查版本并打开 GitHub Releases 页面；`UpdateService.PrepareAsync` 的 ZIP 更新包契约（要求 `ModbusTool.exe` + `ModbusTool.Updater.exe`）与现有 Setup/Portable 产物不一致，属于预留未接线能力，启用前须先定义 `kind: setup | portable-zip | update-zip` 等更新包契约。
 
 主从站放在同一程序目录，共享依赖文件；发布包仅携带 `docs/help` 与 `docs/user/manual.md`，不复制开发文档与历史归档。
 

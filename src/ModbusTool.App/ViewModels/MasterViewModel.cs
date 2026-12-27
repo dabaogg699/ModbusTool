@@ -914,7 +914,11 @@ public sealed class MasterViewModel : ObservableObject, IAsyncDisposable
         NotifyWorkspaceProperties();
         StatusMessage = $"工作区已保存：{WorkspaceFilePath}";
         App.Log.Write(ToolLogLevel.Information, "主站.操作", StatusMessage);
+        WorkspaceSaved?.Invoke(this, EventArgs.Empty);
     }
+
+    /// <summary>工作区显式保存成功后触发，用于恢复退出时自动保存 last.mbwork。</summary>
+    public event EventHandler? WorkspaceSaved;
 
     private async Task SaveTemplateAsync()
     {

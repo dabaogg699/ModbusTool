@@ -19,7 +19,7 @@ ModbusTool 是面向工业现场的 Modbus 主站 / 从站双独立调试套件�
 - 分级日志：Trace / Debug / Information / Warning / Error，结构化通信字段、滚动文件、多维筛选与 CSV 导出。
 - 从站仿真：站号管理、四区数据、固定 / 自增 / 随机仿真、故障注入、寄存器文件持久化与旧版数据迁移。
 - 主题与布局：浅色、深色、工业蓝、深灰工业四套主题，主从站独立图标与帮助 / 关于窗口。
-- 检查更新：手动检查版本清单（右上角刷新图标），可选启动自动检查（默认关闭）；有新版仅提醒并打开 GitHub Releases 下载页，不自动下载安装。
+- 检查更新：手动检查版本清单（右上角刷新图标），可选启动自动检查（默认关闭）；有新版仅提醒并打开 GitHub Releases 下载页，不自动下载安装。自动下载安装链路（`UpdateService.PrepareAsync` / `ModbusTool.Updater`）为预留能力，当前未接线。
 
 ## 功能截图
 
@@ -161,7 +161,7 @@ ModbusTool/
 │  ├─ ModbusMasterApp/     # ModbusMaster 启动项目
 │  ├─ ModbusSlaveApp/      # ModbusSlave 启动项目
 │  ├─ ModbusTool.Update/   # 更新检查逻辑
-│  └─ ModbusTool.Updater/  # 独立更新器
+│  └─ ModbusTool.Updater/  # 独立更新器（预留，未接线）
 ├─ tests/                  # Core / Master / Slave / Update 双目标单元测试
 │  └─ fixtures/legacy/     # 旧版 MBScan/MBSlave 配置与数据迁移夹具
 ├─ build/compat/           # net6 编译器特性与 API 兼容补齐

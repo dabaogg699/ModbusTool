@@ -125,6 +125,30 @@ public sealed class SlaveConfigurationTests
         }
     }
 
+    [Fact]
+    public async Task SaveIsBlockedAfterSemanticValidationFailure()
+    {
+        // 语义非法加载后必须阻止保存，避免临时默认配置覆盖原文件。
+        string filePath = Path.Combine(Path.GetTempPath(), $"slave-guard-{Guid.NewGuid():N}.json");
+        try
+        {
+            string json = """{"SchemaVersion":1,"Stations":[{"UnitId":0,"DataFilePath":"data.bin"}]}""";
+            await File.WriteAllTextAsync(filePath, json);
+            SlaveConfigurationManager manager = new();
+            await Assert.ThrowsAsync<ConfigValidationException>(async () => await manager.LoadAsync(filePath));
+            Assert.True(manager.LastLoadValidationFailed);
+
+            ConfigValidationException exception = await Assert.ThrowsAsync<ConfigValidationException>(
+                async () => await manager.SaveAsync(filePath));
+            Assert.Contains("已阻止保存", exception.Message);
+            Assert.Equal(json, await File.ReadAllTextAsync(filePath));
+        }
+        finally
+        {
+            if (File.Exists(filePath)) File.Delete(filePath);
+        }
+    }
+
     private static string GetRepositoryFile(params string[] parts)
     {
         DirectoryInfo? directory = new(AppContext.BaseDirectory);

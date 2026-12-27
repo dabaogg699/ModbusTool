@@ -95,3 +95,10 @@ v1.2.1 全面功能测试与质量验证 — 原始观测记录（2026-12-27）
 - 安装器：InitializeSetup 检测另一变体 AppId 卸载键并提示先卸载中止；Setup VersionInfoProductTextVersion 内嵌提交号；卸载前先优雅关闭再超时强杀；编译与双变体/运行中卸载实测结果见最终交付说明。
 - 签名设计：docs/dev/update-signing-design.md 改为 ECDSA P-256 + SHA-256，补 P1363 64 字节、算法/keyId 白名单、口令保护 PKCS#8、信任锚引导、重放降级测试、同时签名 SHA256SUMS.txt、清单上限 1 MB 对齐。
 - 发布提交上的 publish/verify/变异测试/安装卸载实测结果以最终执行输出为准（受网络阻塞的 push/CI/prerelease/U3/U4 仍待网络恢复）。
+
+七、独立复核整改（P2/P3，2026-12-27）
+- 自动化：双目标 Release 0 警告 0 错误；测试 368 项通过（每目标 184：Core 82、Master 47、Slave 34、Update 21）。
+- P2-1：新增 LastWorkspaceSaveGate（Core 纯逻辑 + 3 项测试）；主站显式保存成功/重新加载有效工作区/重置默认模板后复位退出保存闸门。
+- P2-2：从站语义非法启动中文模态提示；SlaveConfigurationManager.LastLoadValidationFailed + SaveAsync 守卫阻止覆盖原文件；新增保存被阻止且原文件字节不变测试。
+- P3：Setup 增加 VersionInfoVersion（FileVersion）；UpdateService ARM64 映射 win-x64/win-x64-net6 并移除 x86 分支（新增测试）；publish.ps1 移除 -Register/-NoRegister 与暂存预写分支，未预登记拒绝构建，Source.zip 严格等于 git archive HEAD（排除 docs/archive 的共有子集）；README/build.md/PrepareAsync XML 注明仅检查提醒、PrepareAsync/Updater 预留未接线、客户端通道与手动下载资产。
+- 首次成功推送 c0fb5b5 后 CI（windows-latest）已全绿：pwsh/PS5.1 解析、版本校验、构建、测试、归档全部 success。
