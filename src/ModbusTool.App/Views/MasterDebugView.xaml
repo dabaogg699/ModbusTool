@@ -278,6 +278,19 @@
                           ToolTip="通信帧统计与每个从站的成功、超时、错误、成功率，列宽可用鼠标拖动。">
                     <StackPanel>
                         <TextBlock Text="{Binding StatisticsText}" FontSize="11" TextWrapping="Wrap" LineHeight="18" Margin="0,0,0,6" />
+                        <TextBlock Text="{Binding DiagnosisText}" Foreground="{DynamicResource StatusErrorBrush}"
+                                   FontSize="11" TextWrapping="Wrap" LineHeight="18" Margin="0,0,0,6">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Visibility" Value="Visible" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding DiagnosisText}" Value="">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
                         <DataGrid x:Name="HealthGrid" ItemsSource="{Binding DeviceHealth}" IsReadOnly="True" AutoGenerateColumns="False"
                                   MinHeight="110" MaxHeight="190" HorizontalScrollBarVisibility="Auto">
                             <DataGrid.Columns>

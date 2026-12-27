@@ -41,6 +41,9 @@ public partial class SlaveWindow : Window
         SlaveViewControl.SetActivePage(_navIndex);
         UpdateStatusBar();
         _statusTimer.Start();
+
+        // 可选启动检查（默认关闭）：读取 update-settings.json 后才联网，失败只写日志。
+        _ = UpdateCoordinator.RunStartupCheckAsync(this);
     }
 
     private void OnNavChecked(object sender, RoutedEventArgs e)
@@ -77,6 +80,11 @@ public partial class SlaveWindow : Window
         RunStatusText.Text = viewModel.IsRunning ? "监听：运行中" : "监听：已停止";
         ActivityStatusText.Text = $"状态：{viewModel.StatusMessage}";
         PacketStatusText.Text = $"报文：{SlaveViewControl.PacketMonitor.EntryCount}";
+    }
+
+    private void OnCheckUpdateClick(object sender, RoutedEventArgs e)
+    {
+        new UpdateWindow { Owner = this }.ShowDialog();
     }
 
     private void OnHelpClick(object sender, RoutedEventArgs e)

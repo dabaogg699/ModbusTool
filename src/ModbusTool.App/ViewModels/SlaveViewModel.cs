@@ -977,7 +977,43 @@ public sealed class SlaveViewModel : ObservableObject, IAsyncDisposable
             }
 
             Stations.FirstOrDefault(station => station.UnitId == result.UnitId)?.Record(args);
+            MarkRemoteWriteRows(result);
         });
+    }
+
+    /// <summary>
+    /// 主站（远程）写入成功后，把当前表格中被写入地址的行状态标为“远程写入”，
+    /// 避免值已刷新但状态列仍停留在“本地编辑”。广播写（站号 0）作用于所有站，同样标记当前站。
+    /// </summary>
+    private void MarkRemoteWriteRows(SlaveRequestResult result)
+    {
+        if (SelectedStation is null || result.Request is null)
+        {
+            return;
+        }
+
+        if (result.IsDropped || result.Error is not null || result.Response?.IsException == true)
+        {
+            return;
+        }
+
+        if (!result.IsBroadcast && result.UnitId != SelectedStation.UnitId)
+        {
+            return;
+        }
+
+        if (!RemoteWriteRange.TryCreate(result.Request, out RemoteWriteRange range) || range.Area != SelectedArea)
+        {
+            return;
+        }
+
+        foreach (RegisterGridItem row in Registers)
+        {
+            if (range.Contains(row.Address))
+            {
+                row.Status = "远程写入";
+            }
+        }
     }
 
     private void OnClientConnected(object? sender, TransportConnectionEventArgs args)

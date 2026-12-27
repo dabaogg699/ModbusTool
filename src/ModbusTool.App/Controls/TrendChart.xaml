@@ -127,7 +127,7 @@
                 </Border>
             </Canvas>
             <local:EmptyStateControl x:Name="EmptyState" Icon="&#xE7C4;" Title="暂无数据"
-                                     Description="请先在主站调试页勾选“曲线”列并启动轮询。"
+                                     Description="请先停止轮询，在主站调试页勾选“曲线”列，再启动轮询。"
                                      Background="{DynamicResource PanelBrush}" Visibility="Collapsed" />
         </Grid>
     </Grid>

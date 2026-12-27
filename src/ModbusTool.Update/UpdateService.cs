@@ -28,10 +28,26 @@ public sealed class UpdateService : IDisposable
     {
         ArgumentNullException.ThrowIfNull(currentVersion);
         Uri uri = UpdateUri.ValidateHttps(manifestUrl, "更新清单地址");
-        using HttpResponseMessage response = await SendWithSecureRedirectsAsync(uri, cancellationToken).ConfigureAwait(false);
+        HttpResponseMessage response;
+        try
+        {
+            response = await SendWithSecureRedirectsAsync(uri, cancellationToken).ConfigureAwait(false);
+        }
+        catch (HttpRequestException exception)
+        {
+            throw WithGuidance(exception);
+        }
+        catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new TimeoutException($"更新清单请求超时。{UpdateFailureGuidance.Timeout}", exception);
+        }
+
+        using HttpResponseMessage responseScope = response;
         if (!response.IsSuccessStatusCode)
         {
-            throw new HttpRequestException($"更新清单请求失败：HTTP {(int)response.StatusCode} {response.ReasonPhrase}");
+            int status = (int)response.StatusCode;
+            throw new HttpRequestException(
+                $"更新清单请求失败：HTTP {status} {response.ReasonPhrase}。{UpdateFailureGuidance.ForHttpStatus(status)}");
         }
 
         if (response.Content.Headers.ContentLength > MaximumManifestBytes)
@@ -82,53 +98,96 @@ public sealed class UpdateService : IDisposable
         string sourceDirectory = Path.Combine(workDirectory, "source");
         string packagePath = Path.Combine(workDirectory, "update.zip");
         Directory.CreateDirectory(workDirectory);
-
-        Uri packageUri = UpdateUri.ValidateHttps(package.Url, "安装包地址");
-        using (HttpResponseMessage response = await SendWithSecureRedirectsAsync(packageUri, cancellationToken).ConfigureAwait(false))
+        try
         {
-            if (!response.IsSuccessStatusCode)
+            Uri packageUri = UpdateUri.ValidateHttps(package.Url, "安装包地址");
+            HttpResponseMessage response;
+            try
             {
-                throw new HttpRequestException($"安装包下载失败：HTTP {(int)response.StatusCode} {response.ReasonPhrase}");
+                response = await SendWithSecureRedirectsAsync(packageUri, cancellationToken).ConfigureAwait(false);
+            }
+            catch (HttpRequestException exception)
+            {
+                throw WithGuidance(exception);
+            }
+            catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
+            {
+                throw new TimeoutException($"安装包下载超时。{UpdateFailureGuidance.Timeout}", exception);
             }
 
-            if (response.Content.Headers.ContentLength is long contentLength && contentLength != package.Size)
+            using (response)
             {
-                throw new InvalidDataException("服务器返回的安装包大小与更新清单不一致。");
+                if (!response.IsSuccessStatusCode)
+                {
+                    int status = (int)response.StatusCode;
+                    throw new HttpRequestException(
+                        $"安装包下载失败：HTTP {status} {response.ReasonPhrase}。{UpdateFailureGuidance.ForHttpStatus(status)}");
+                }
+
+                if (response.Content.Headers.ContentLength is long contentLength && contentLength != package.Size)
+                {
+                    throw new InvalidDataException("服务器返回的安装包大小与更新清单不一致。");
+                }
+
+                await using Stream input = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+                await using FileStream output = new(packagePath, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                using IncrementalHash sha256 = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                long copied = await CopyWithLimitAsync(
+                    input,
+                    output,
+                    package.Size,
+                    sha256,
+                    cancellationToken).ConfigureAwait(false);
+                if (copied != package.Size)
+                {
+                    throw new InvalidDataException($"安装包大小不一致：清单 {package.Size} 字节，实际 {copied} 字节。");
+                }
+
+                string actualSha256 = Convert.ToHexString(sha256.GetHashAndReset());
+                if (!string.Equals(actualSha256, package.Sha256, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new InvalidDataException(
+                        $"安装包 SHA256 校验失败：期望 {package.Sha256}，实际 {actualSha256}。{UpdateFailureGuidance.ChecksumMismatch}");
+                }
             }
 
-            await using Stream input = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-            await using FileStream output = new(packagePath, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-            using IncrementalHash md5 = IncrementalHash.CreateHash(HashAlgorithmName.MD5);
-            long copied = await CopyWithLimitAsync(
-                input,
-                output,
-                package.Size,
-                md5,
-                cancellationToken).ConfigureAwait(false);
-            if (copied != package.Size)
+            Directory.CreateDirectory(sourceDirectory);
+            ExtractPackage(packagePath, sourceDirectory, settings.MaximumExtractedBytes);
+            string updaterPath = Path.Combine(sourceDirectory, "ModbusTool.Updater.exe");
+            if (!File.Exists(Path.Combine(sourceDirectory, "ModbusTool.exe")) || !File.Exists(updaterPath))
             {
-                throw new InvalidDataException($"安装包大小不一致：清单 {package.Size} 字节，实际 {copied} 字节。");
+                throw new InvalidDataException("安装包必须同时包含 ModbusTool.exe 和 ModbusTool.Updater.exe。");
             }
 
-            string actualMd5 = Convert.ToHexString(md5.GetHashAndReset());
-            if (!string.Equals(actualMd5, package.Md5, StringComparison.OrdinalIgnoreCase))
-            {
-                throw new InvalidDataException($"安装包 MD5 校验失败：期望 {package.Md5}，实际 {actualMd5}。");
-            }
+            return new PreparedUpdate(checkResult, workDirectory, sourceDirectory, packagePath, updaterPath);
         }
-
-        Directory.CreateDirectory(sourceDirectory);
-        ExtractPackage(packagePath, sourceDirectory, settings.MaximumExtractedBytes);
-        string updaterPath = Path.Combine(sourceDirectory, "ModbusTool.Updater.exe");
-        if (!File.Exists(Path.Combine(sourceDirectory, "ModbusTool.exe")) || !File.Exists(updaterPath))
+        catch
         {
-            throw new InvalidDataException("安装包必须同时包含 ModbusTool.exe 和 ModbusTool.Updater.exe。");
+            // 下载、校验或解压失败时清理本次临时目录，避免 %TEMP%\ModbusTool\updates 残留。
+            TryDeleteDirectory(workDirectory);
+            throw;
         }
-
-        return new PreparedUpdate(checkResult, workDirectory, sourceDirectory, packagePath, updaterPath);
     }
 
     public void Dispose() => _httpClient.Dispose();
+
+    private static HttpRequestException WithGuidance(HttpRequestException exception)
+        => new($"{exception.Message}。{UpdateFailureGuidance.Describe(exception)}", exception);
+
+    private static void TryDeleteDirectory(string path)
+    {
+        try
+        {
+            if (Directory.Exists(path))
+            {
+                Directory.Delete(path, recursive: true);
+            }
+        }
+        catch
+        {
+            // 清理失败不得覆盖原始异常。
+        }
+    }
 
     private async Task<HttpResponseMessage> SendWithSecureRedirectsAsync(
         Uri initialUri,

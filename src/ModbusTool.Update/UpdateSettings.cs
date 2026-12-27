@@ -5,13 +5,19 @@ namespace ModbusTool.Update;
 
 public sealed class UpdateSettings
 {
+    /// <summary>GitHub Releases 最新版资产中的更新清单地址（默认值，可在 update-settings.json 覆盖）。</summary>
+    public const string DefaultManifestUrl = "https://github.com/dabaogg699/ModbusTool/releases/latest/download/update-manifest.json";
+
+    /// <summary>检查到新版本后跳转的下载页面（仅提醒并跳转，G14 第一步不做静默替换）。</summary>
+    public const string ReleasePageUrl = "https://github.com/dabaogg699/ModbusTool/releases/latest";
+
     private static readonly JsonSerializerOptions SerializerOptions = new()
     {
         PropertyNameCaseInsensitive = true
     };
 
     public int SchemaVersion { get; set; } = 1;
-    public string ManifestUrl { get; set; } = string.Empty;
+    public string ManifestUrl { get; set; } = DefaultManifestUrl;
     public bool AutoCheck { get; set; }
     public bool Silent { get; set; } = true;
     public long MaximumPackageBytes { get; set; } = 512 * 1024 * 1024;

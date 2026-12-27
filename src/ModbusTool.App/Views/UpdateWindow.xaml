@@ -1,0 +1,52 @@
+<!-- © 2026 工控菜鸡刘 · ModbusTool · MIT License -->
+<Window x:Class="ModbusTool.App.Views.UpdateWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="检查更新" Width="540" Height="340" MinWidth="460" MinHeight="300"
+        ResizeMode="CanResize" WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="{DynamicResource WindowBackgroundBrush}"
+        Foreground="{DynamicResource TextBrush}">
+    <Grid Margin="18">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <DockPanel>
+            <Border DockPanel.Dock="Right" Background="{DynamicResource AccentBrush}" CornerRadius="4"
+                    Padding="10,4" VerticalAlignment="Center">
+                <TextBlock x:Name="CurrentVersionText" Text="当前版本" Foreground="{DynamicResource OnAccentBrush}" FontWeight="SemiBold" />
+            </Border>
+            <StackPanel>
+                <TextBlock Text="检查更新" FontSize="20" FontWeight="SemiBold" />
+                <TextBlock Text="仅查询版本清单，不自动下载或安装；发现新版本后由你决定是否打开下载页面。"
+                           TextWrapping="Wrap" Margin="0,5,0,0" FontSize="11"
+                           Foreground="{DynamicResource MutedTextBrush}" />
+            </StackPanel>
+        </DockPanel>
+
+        <Border Grid.Row="2" Margin="0,14,0,0" Padding="10" CornerRadius="4"
+                Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <TextBlock x:Name="ResultText" Text="点击“立即检查”查询最新版本。" TextWrapping="Wrap"
+                           FontSize="12" LineHeight="20" />
+            </ScrollViewer>
+        </Border>
+
+        <CheckBox x:Name="AutoCheckBox" Grid.Row="3" Margin="0,12,0,0" FontSize="11"
+                  Content="启动时自动检查更新（默认关闭，仅联网查询版本清单）"
+                  Checked="OnAutoCheckChanged" Unchecked="OnAutoCheckChanged"
+                  ToolTip="开启后，主站/从站启动时会读取 update-manifest.json；失败只写日志，不打断使用。" />
+
+        <StackPanel Grid.Row="4" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
+            <Button x:Name="CheckButton" Content="立即检查" Width="92" Click="OnCheckClick" />
+            <Button x:Name="OpenReleaseButton" Content="打开下载页面" Width="112" Margin="8,0,0,0"
+                    IsEnabled="False" Click="OnOpenReleaseClick"
+                    ToolTip="打开 GitHub Releases 最新版本页面，按系统与运行时选择对应安装包" />
+            <Button Content="关闭" Width="80" Margin="8,0,0,0" IsCancel="True" Style="{DynamicResource SecondaryButton}" />
+        </StackPanel>
+    </Grid>
+</Window>

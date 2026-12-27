@@ -8,7 +8,11 @@ public partial class App : Application
 {
     protected override void OnStartup(StartupEventArgs e)
     {
-        AppHost.OnStartup(this, "ModbusMaster", e);
+        if (!AppHost.OnStartup(this, "ModbusMaster", e))
+        {
+            base.OnStartup(e);
+            return;
+        }
         base.OnStartup(e);
         MasterWindow window = new(AppHost.ResolveWorkspacePath(e.Args));
         MainWindow = window;

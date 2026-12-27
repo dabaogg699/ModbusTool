@@ -42,7 +42,9 @@ public sealed class MasterViewModel : ObservableObject, IAsyncDisposable
     private MasterPointItem? _selectedPoint;
     private MasterWorkspace? _selectedLegacyWorkspace;
     private bool _isRunning;
+    private readonly MasterConnectionStatus _connectionStatus = new();
     private string _statusMessage = "离线编辑模式";
+    private string _diagnosisText = string.Empty;
     private string _lastManualResponse = "尚未执行";
     private string _statisticsText = "暂无通信统计";
     private ModbusFunction _manualFunction = ModbusFunction.ReadHoldingRegisters;
@@ -259,6 +261,9 @@ public sealed class MasterViewModel : ObservableObject, IAsyncDisposable
 
     public bool IsOffline => !IsRunning;
     public string StatusMessage { get => _statusMessage; internal set => SetProperty(ref _statusMessage, value); }
+
+    /// <summary>最近一次通信/写入错误的排查建议（可能原因 + 建议动作），由 ModbusErrorGuidance 生成。</summary>
+    public string DiagnosisText { get => _diagnosisText; private set => SetProperty(ref _diagnosisText, value); }
     public string LastManualResponse { get => _lastManualResponse; private set => SetProperty(ref _lastManualResponse, value); }
     public string StatisticsText { get => _statisticsText; private set => SetProperty(ref _statisticsText, value); }
     public ModbusFunction ManualFunction { get => _manualFunction; set => SetProperty(ref _manualFunction, value); }
@@ -585,8 +590,9 @@ public sealed class MasterViewModel : ObservableObject, IAsyncDisposable
             ModbusResponse response = await _service.ExecuteAsync(unitId, request).ConfigureAwait(true);
             if (response.IsException)
             {
+                DiagnosisText = ModbusErrorGuidance.ForExceptionCode(response.ExceptionCode!.Value);
                 throw new InvalidOperationException(
-                    $"写入失败：从站返回异常 0x{(byte)response.ExceptionCode!.Value:X2}（{response.ExceptionCode}）。");
+                    $"写入失败：从站返回异常 0x{(byte)response.ExceptionCode!.Value:X2}（{response.ExceptionCode}）。{DiagnosisText}");
             }
         }
         catch (Exception exception)
@@ -594,9 +600,15 @@ public sealed class MasterViewModel : ObservableObject, IAsyncDisposable
             // 正常应答由响应队列统一完成解锁；异常或超时在此立即解锁并给出明确反馈。
             if (_writePending.Complete(unitId, address))
             {
+                string guidance = exception is InvalidOperationException
+                    && exception.Message.Contains("从站返回异常", StringComparison.Ordinal)
+                        ? DiagnosisText
+                        : ModbusErrorGuidance.ForException(exception);
+                DiagnosisText = guidance;
                 item.Status = "写入失败";
                 item.State = GridValueState.Error;
-                StatusMessage = $"写入失败：地址 {address}，{exception.Message}";
+                StatusMessage = $"写入失败：地址 {address}，{exception.Message}"
+                    + (guidance.Length > 0 && !exception.Message.Contains(guidance, StringComparison.Ordinal) ? "。" + guidance : string.Empty);
                 App.Log.Write(ToolLogLevel.Error, "主站.写入", StatusMessage, exception,
                     context: RequestContext(unitId, request));
             }
@@ -634,6 +646,35 @@ public sealed class MasterViewModel : ObservableObject, IAsyncDisposable
         item.TextValue = RegisterToAscii(value);
     }
 
+    private void ApplyWritePreview(ushort startAddress, ReadOnlySpan<ushort> registers)
+    {
+        for (int index = 0; index < registers.Length; index++)
+        {
+            if (_registerLookup.TryGetValue(startAddress + index, out RegisterGridItem? row))
+            {
+                SetRegisterValue(row, ModbusFunction.WriteSingleRegister, registers[index]);
+                row.Status = "写入中";
+                row.State = GridValueState.WritePending;
+            }
+        }
+    }
+
+    private void MarkRegistersFailed(ushort startAddress, int count)
+    {
+        for (int index = 0; index < count; index++)
+        {
+            if (_registerLookup.TryGetValue(startAddress + index, out RegisterGridItem? row))
+            {
+                row.Status = "写入失败";
+                row.State = GridValueState.Error;
+            }
+        }
+    }
+
+    /// <summary>
+    /// 按下发工程值写入点位。与表格双击写入共用同一套写入锁：锁定点位覆盖的寄存器区间，
+    /// 先显示“写入中”，由 <see cref="ProcessWriteResponse"/> 收到应答后解锁并回填真实值。
+    /// </summary>
     public async Task WriteSelectedPointValueAsync(double engineeringValue)
     {
         if (!IsRunning || _service is null || SelectedPoint is null || SelectedBlock is null || SelectedDevice is null)
@@ -641,23 +682,68 @@ public sealed class MasterViewModel : ObservableObject, IAsyncDisposable
             throw new InvalidOperationException("请先启动主站并选中一个数值点位。");
         }
 
+        if (SelectedBlock.Function != ModbusFunction.ReadHoldingRegisters)
+        {
+            throw new InvalidOperationException(
+                "当前读取块不是保持寄存器块；输入寄存器、线圈与离散输入均为只读，请切换到保持寄存器读取块再写入。");
+        }
+
         double rawValue = SelectedPoint.Scale == 0
             ? engineeringValue
             : (engineeringValue - SelectedPoint.Offset) / SelectedPoint.Scale;
         ushort[] registers = RegisterConverter.Encode(rawValue, SelectedPoint.DataType, SelectedPoint.ByteOrder);
-        int address = SelectedBlock.StartAddress + SelectedPoint.AddressOffset;
+        ushort address = (ushort)(SelectedBlock.StartAddress + SelectedPoint.AddressOffset);
         ModbusRequest request = registers.Length == 1
-            ? ModbusRequest.CreateWriteSingleRegister((ushort)address, registers[0])
-            : ModbusRequest.CreateWriteMultipleRegisters((ushort)address, registers);
-        ModbusResponse response = await _service.ExecuteAsync(SelectedDevice.UnitId, request).ConfigureAwait(true);
-        if (response.IsException)
+            ? ModbusRequest.CreateWriteSingleRegister(address, registers[0])
+            : ModbusRequest.CreateWriteMultipleRegisters(address, registers);
+        byte unitId = SelectedDevice.UnitId;
+        if (!_writePending.TryBeginRange(unitId, address, registers.Length))
         {
-            throw new InvalidOperationException($"从站返回异常 0x{(byte)response.ExceptionCode!.Value:X2}（{response.ExceptionCode}）。");
+            throw new InvalidOperationException($"地址 {address} 正在等待上一次写入应答，请稍后重试。");
+        }
+
+        ApplyWritePreview(address, registers);
+        App.Log.Write(ToolLogLevel.Information, "主站.写入",
+            $"点位写入请求已下发：站号 {unitId}，地址 {address}，{SelectedPoint.Name} = {engineeringValue:G8}",
+            (string?)null, context: RequestContext(unitId, request));
+        try
+        {
+            ModbusResponse response = await _service.ExecuteAsync(unitId, request).ConfigureAwait(true);
+            if (response.IsException)
+            {
+                DiagnosisText = ModbusErrorGuidance.ForExceptionCode(response.ExceptionCode!.Value);
+                throw new InvalidOperationException(
+                    $"写入失败：从站返回异常 0x{(byte)response.ExceptionCode!.Value:X2}（{response.ExceptionCode}）。{DiagnosisText}");
+            }
+        }
+        catch (Exception exception)
+        {
+            // 正常应答由响应队列统一完成解锁；异常或超时在此立即解锁并给出明确反馈。
+            if (_writePending.CompleteRange(unitId, address, registers.Length))
+            {
+                string guidance = exception is InvalidOperationException
+                    && exception.Message.Contains("从站返回异常", StringComparison.Ordinal)
+                        ? DiagnosisText
+                        : ModbusErrorGuidance.ForException(exception);
+                DiagnosisText = guidance;
+                MarkRegistersFailed(address, registers.Length);
+                StatusMessage = $"写入失败：地址 {address}，{exception.Message}"
+                    + (guidance.Length > 0 && !exception.Message.Contains(guidance, StringComparison.Ordinal) ? "。" + guidance : string.Empty);
+                App.Log.Write(ToolLogLevel.Error, "主站.写入", StatusMessage, exception,
+                    context: RequestContext(unitId, request));
+            }
+
+            if (exception.Message.StartsWith("写入失败：", StringComparison.Ordinal))
+            {
+                throw;
+            }
+
+            throw new InvalidOperationException($"写入失败：地址 {address}，{exception.Message}", exception);
         }
 
         StatusMessage = $"已写入 {SelectedPoint.Name} = {engineeringValue:G8}（地址 {address}）";
         App.Log.Write(ToolLogLevel.Information, "主站.写入", StatusMessage, (string?)null,
-            context: RequestContext(SelectedDevice!.UnitId, request));
+            context: RequestContext(unitId, request));
     }
 
     public void SetAllDevicesEnabled(bool enabled)
@@ -1198,6 +1284,7 @@ public sealed class MasterViewModel : ObservableObject, IAsyncDisposable
     {
         if (!IsOffline)
         {
+            StatusMessage = "请先停止轮询，再修改曲线勾选";
             return;
         }
 
@@ -1327,6 +1414,7 @@ public sealed class MasterViewModel : ObservableObject, IAsyncDisposable
         service.FrameReceived += OnFrameReceived;
         service.ResponseReceived += OnResponseReceived;
         service.CommandFailed += OnCommandFailed;
+        service.TransportError += OnTransportError;
         try
         {
             if (Connection.Kind == MasterConnectionKind.SerialRtu)
@@ -1370,8 +1458,10 @@ public sealed class MasterViewModel : ObservableObject, IAsyncDisposable
         service.FrameReceived -= OnFrameReceived;
         service.ResponseReceived -= OnResponseReceived;
         service.CommandFailed -= OnCommandFailed;
+        service.TransportError -= OnTransportError;
         await service.DisposeAsync().ConfigureAwait(false);
         _writePending.Clear();
+        _connectionStatus.Reset();
     }
 
     private async Task ExecuteManualAsync()
@@ -1482,13 +1572,24 @@ public sealed class MasterViewModel : ObservableObject, IAsyncDisposable
     public event Action<TransportDataEventArgs>? FrameSent;
     public event Action<TransportDataEventArgs>? FrameReceived;
 
+    /// <summary>传输层坏帧等与具体命令无关的错误：记录诊断日志，不影响后续正常帧。</summary>
+    private void OnTransportError(object? sender, TransportErrorEventArgs args)
+    {
+        DiagnosisText = ModbusErrorGuidance.ForException(args.Exception);
+        App.Log.Write(ToolLogLevel.Warning, "主站.通信",
+            $"丢弃无法解析的报文并继续：{args.Exception.Message}。{DiagnosisText}", args.Exception,
+            context: SessionContext());
+    }
+
     private void OnResponseReceived(object? sender, MasterResponseEventArgs args)
     {
         _responses.Enqueue(args);
         App.Log.Write(args.Response.IsException ? ToolLogLevel.Warning : ToolLogLevel.Trace,
             "主站.通信",
             $"{(args.IsPoll ? "轮询" : "手动")}命令完成，站号 {args.UnitId}，功能码 0x{(byte)args.Request.Function:X2}"
-                + (args.Response.IsException ? $"，从站异常 {args.Response.ExceptionCode}" : string.Empty),
+                + (args.Response.IsException
+                    ? $"，从站异常 {args.Response.ExceptionCode}。{ModbusErrorGuidance.ForExceptionCode(args.Response.ExceptionCode!.Value)}"
+                    : string.Empty),
             (string?)null,
             context: RequestContext(args.UnitId, args.Request, args.ResponseTime));
     }
@@ -1497,7 +1598,7 @@ public sealed class MasterViewModel : ObservableObject, IAsyncDisposable
     {
         _errors.Enqueue(args);
         App.Log.Write(args.WillRetry ? ToolLogLevel.Warning : ToolLogLevel.Error, "主站.通信",
-            $"{(args.IsPoll ? "轮询" : "手动")}命令失败，站号 {args.UnitId}，{(args.WillRetry ? "将重试" : "不再重试")}",
+            $"{(args.IsPoll ? "轮询" : "手动")}命令失败，站号 {args.UnitId}，{(args.WillRetry ? "将重试" : "不再重试")}。{ModbusErrorGuidance.ForException(args.Exception)}",
             args.Exception,
             context: RequestContext(args.UnitId, args.Request));
     }
@@ -1520,7 +1621,12 @@ public sealed class MasterViewModel : ObservableObject, IAsyncDisposable
                 ApplyErrorState(latest);
             }
 
-            StatusMessage = $"{(error.IsPoll ? "轮询" : "手动")}错误（站号 {error.UnitId}）：{error.Exception.Message}{(error.WillRetry ? "，将重试" : string.Empty)}";
+            string guidance = ModbusErrorGuidance.ForException(error.Exception);
+            DiagnosisText = guidance;
+            // 异常消息常以句号结尾，去掉后统一用“。”衔接重试后缀与排查建议，避免出现“。，将重试。”这类重复标点。
+            string detail = error.Exception.Message.TrimEnd('。');
+            StatusMessage = $"{(error.IsPoll ? "轮询" : "手动")}错误（站号 {error.UnitId}）：{detail}{(error.WillRetry ? "，将重试" : string.Empty)}。{guidance}";
+            _connectionStatus.MarkError();
         }
 
         if (_service is not null)
@@ -1535,6 +1641,18 @@ public sealed class MasterViewModel : ObservableObject, IAsyncDisposable
 
     private void ProcessResponse(MasterResponseEventArgs args)
     {
+        // 收到正常应答即清除上一次错误诊断（写入异常、超时、链路错误等），避免诊断行长期残留。
+        if (!args.Response.IsException)
+        {
+            DiagnosisText = string.Empty;
+
+            // 断连或超时后首次收到正常应答（含自动重连成功）：及时把状态栏从旧的错误文本刷新为恢复提示。
+            if (_connectionStatus.BuildRecoveryMessage(args.IsPoll, args.UnitId, args.ResponseTime) is { } recovery)
+            {
+                StatusMessage = recovery;
+            }
+        }
+
         ProcessWriteResponse(args);
         if (args.Schedule is not null && _healthLookup.TryGetValue(args.Schedule.DeviceId, out DeviceHealthItem? health))
         {
@@ -1575,9 +1693,24 @@ public sealed class MasterViewModel : ObservableObject, IAsyncDisposable
 
     private void ProcessWriteResponse(MasterResponseEventArgs args)
     {
-        if (args.IsPoll
-            || args.Request.Function is not (ModbusFunction.WriteSingleCoil or ModbusFunction.WriteSingleRegister)
-            || !_writePending.Complete(args.UnitId, args.Request.Address))
+        if (args.IsPoll)
+        {
+            return;
+        }
+
+        if (args.Request.Function is ModbusFunction.WriteSingleCoil or ModbusFunction.WriteSingleRegister)
+        {
+            ProcessSingleWriteResponse(args);
+        }
+        else if (args.Request.Function == ModbusFunction.WriteMultipleRegisters)
+        {
+            ProcessMultipleWriteResponse(args);
+        }
+    }
+
+    private void ProcessSingleWriteResponse(MasterResponseEventArgs args)
+    {
+        if (!_writePending.Complete(args.UnitId, args.Request.Address))
         {
             return;
         }
@@ -1591,7 +1724,9 @@ public sealed class MasterViewModel : ObservableObject, IAsyncDisposable
                 row.State = GridValueState.Error;
             }
 
-            StatusMessage = $"写入失败：地址 {args.Request.Address}，从站返回 {args.Response.ExceptionCode}";
+            string guidance = ModbusErrorGuidance.ForExceptionCode(args.Response.ExceptionCode!.Value);
+            DiagnosisText = guidance;
+            StatusMessage = $"写入失败：地址 {args.Request.Address}，从站返回 {args.Response.ExceptionCode}。{guidance}";
             App.Log.Write(ToolLogLevel.Error, "主站.写入", StatusMessage, (string?)null,
                 context: RequestContext(args.UnitId, args.Request, args.ResponseTime));
             return;
@@ -1613,6 +1748,45 @@ public sealed class MasterViewModel : ObservableObject, IAsyncDisposable
             context: RequestContext(args.UnitId, args.Request, args.ResponseTime));
     }
 
+    private void ProcessMultipleWriteResponse(MasterResponseEventArgs args)
+    {
+        int startAddress = args.Request.Address;
+        int count = args.Request.Quantity;
+        if (!_writePending.CompleteRange(args.UnitId, (ushort)startAddress, count))
+        {
+            return;
+        }
+
+        if (args.Response.IsException)
+        {
+            MarkRegistersFailed((ushort)startAddress, count);
+            string guidance = ModbusErrorGuidance.ForExceptionCode(args.Response.ExceptionCode!.Value);
+            DiagnosisText = guidance;
+            StatusMessage = $"写入失败：地址 {startAddress}，从站返回 {args.Response.ExceptionCode}。{guidance}";
+            App.Log.Write(ToolLogLevel.Error, "主站.写入", StatusMessage, (string?)null,
+                context: RequestContext(args.UnitId, args.Request, args.ResponseTime));
+            return;
+        }
+
+        ReadOnlySpan<ushort> values = args.Request.Registers.Span;
+        for (int index = 0; index < count; index++)
+        {
+            if (_registerLookup.TryGetValue(startAddress + index, out RegisterGridItem? row))
+            {
+                SetRegisterValue(row, ModbusFunction.WriteSingleRegister, values[index]);
+                row.Status = "已写入";
+                row.State = GridValueState.Fresh;
+            }
+        }
+
+        string range = count == 1
+            ? startAddress.ToString(CultureInfo.InvariantCulture)
+            : $"{startAddress}–{startAddress + count - 1}";
+        StatusMessage = $"已写入地址 {range}（{args.ResponseTime.TotalMilliseconds:F1} ms）";
+        App.Log.Write(ToolLogLevel.Information, "主站.写入", StatusMessage, (string?)null,
+            context: RequestContext(args.UnitId, args.Request, args.ResponseTime));
+    }
+
     private void UpdateRegisterRows(MasterResponseEventArgs args)
     {
         int address = args.Request.Address;
@@ -1625,6 +1799,12 @@ public sealed class MasterViewModel : ObservableObject, IAsyncDisposable
                 {
                     if (_writePending.IsPending(args.UnitId, (ushort)(address + index)))
                     {
+                        continue;
+                    }
+
+                    if (row.IsValueEditing)
+                    {
+                        // 用户正在该行“值”单元格输入，跳过回填以免覆盖尚未提交的输入。
                         continue;
                     }
 
@@ -1645,6 +1825,12 @@ public sealed class MasterViewModel : ObservableObject, IAsyncDisposable
                 {
                     if (_writePending.IsPending(args.UnitId, (ushort)(address + index)))
                     {
+                        continue;
+                    }
+
+                    if (row.IsValueEditing)
+                    {
+                        // 用户正在该行“值”单元格输入，跳过回填以免覆盖尚未提交的输入。
                         continue;
                     }
 

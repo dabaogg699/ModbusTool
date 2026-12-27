@@ -55,6 +55,23 @@ public sealed class WritePendingTests
     }
 
     [Fact]
+    public void RangeLockCoversAllRegistersAndRollsBackOnConflict()
+    {
+        MasterWritePendingTracker tracker = new();
+        Assert.True(tracker.TryBeginRange(1, 10, 3));
+        Assert.True(tracker.IsPending(1, 10));
+        Assert.True(tracker.IsPending(1, 12));
+
+        // 与已锁定区间重叠时整段拒绝，并回滚本次已获取的地址。
+        Assert.False(tracker.TryBeginRange(1, 12, 2));
+        Assert.False(tracker.IsPending(1, 13));
+        Assert.Equal(3, tracker.Count);
+
+        Assert.True(tracker.CompleteRange(1, 10, 3));
+        Assert.Equal(0, tracker.Count);
+    }
+
+    [Fact]
     public void FailedWriteCanReleaseLockForNextAttempt()
     {
         MasterWritePendingTracker tracker = new();

@@ -213,6 +213,35 @@ public sealed class RollingFileLogServiceTests
         Assert.Equal(Convert.ToHexString(frame), context.FrameSummary);
     }
 
+    [Fact]
+    public async Task SeparatePrefixesWriteSeparateFilesInSameDirectory()
+    {
+        string directory = CreateTemporaryDirectory();
+        try
+        {
+            DateTimeOffset timestamp = DateTimeOffset.Now;
+            await using (RollingFileLogService master = new(directory, "ModbusMaster"))
+            await using (RollingFileLogService slave = new(directory, "ModbusSlave"))
+            {
+                master.Write(ToolLogLevel.Information, "系统", "主站", (string?)null, timestamp);
+                slave.Write(ToolLogLevel.Information, "系统", "从站", (string?)null, timestamp);
+                await master.FlushAsync();
+                await slave.FlushAsync();
+            }
+
+            string masterPath = Path.Combine(directory, $"ModbusMaster-{timestamp:yyyy-MM-dd}.log");
+            string slavePath = Path.Combine(directory, $"ModbusSlave-{timestamp:yyyy-MM-dd}.log");
+            Assert.True(File.Exists(masterPath));
+            Assert.True(File.Exists(slavePath));
+            Assert.Contains("主站", await File.ReadAllTextAsync(masterPath));
+            Assert.Contains("从站", await File.ReadAllTextAsync(slavePath));
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
     private static string CreateTemporaryDirectory()
     {
         string path = Path.Combine(Path.GetTempPath(), $"modbus-log-{Guid.NewGuid():N}");

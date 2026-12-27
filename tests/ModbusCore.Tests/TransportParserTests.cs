@@ -160,6 +160,21 @@ public sealed class TransportParserTests
         Assert.Equal(expected.ToArray(), actual!.ToArray());
     }
 
+    [Fact]
+    public void TcpParserKeepsFollowingValidFrameAfterBadFrame()
+    {
+        ModbusTcpFrameParser parser = new();
+        byte[] invalid = Convert.FromHexString("000100010006010300000001");
+        ModbusTcpFrame valid = CreateRequestFrame(9, 2);
+        parser.Append([.. invalid, .. valid.ToArray()]);
+
+        Assert.Throws<ModbusProtocolException>(() => parser.TryReadFrame(out _));
+        Assert.True(parser.TryReadFrame(out ModbusTcpFrame? parsed));
+        Assert.Equal(valid.ToArray(), parsed!.ToArray());
+        Assert.False(parser.TryReadFrame(out _));
+        Assert.Equal(0, parser.BufferedByteCount);
+    }
+
     internal static ModbusTcpFrame CreateRequestFrame(ushort transactionId, byte unitId)
     {
         return ModbusTcpFrame.FromRequest(

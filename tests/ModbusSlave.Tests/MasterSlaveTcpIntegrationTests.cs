@@ -145,6 +145,109 @@ public sealed class MasterSlaveTcpIntegrationTests
         Assert.Equal(0, master.QueuedCommandCount);
     }
 
+    [Fact]
+    public async Task RealTcpWriteDuringFastPollingKeepsWrittenValueAndStatistics()
+    {
+        SlaveStationManager stations = new([1]);
+        await using SlaveService slave = new(stations);
+        using CancellationTokenSource timeout = new(TestTimeout);
+        await slave.StartTcpAsync(IPAddress.Loopback, 0, timeout.Token);
+        await using MasterService master = CreateMaster(slave.TcpEndPoint!.Port);
+        master.ConfigurePolling([new PollSchedule
+        {
+            DeviceId = Guid.NewGuid(),
+            BlockId = Guid.NewGuid(),
+            UnitId = 1,
+            Request = ModbusRequest.CreateRead(ModbusFunction.ReadHoldingRegisters, 0, 10),
+            Interval = TimeSpan.FromMilliseconds(10),
+            ResponseTimeout = TimeSpan.FromSeconds(1),
+            RetryCount = 0
+        }]);
+        await master.StartAsync(timeout.Token);
+
+        for (ushort index = 0; index < 10; index++)
+        {
+            ModbusResponse response = await master.ExecuteAsync(
+                1,
+                ModbusRequest.CreateWriteSingleRegister(index, (ushort)(2000 + index)),
+                cancellationToken: timeout.Token);
+            Assert.False(response.IsException, response.ExceptionCode?.ToString());
+            await Task.Delay(20, timeout.Token);
+        }
+
+        ushort[] expected = Enumerable.Range(0, 10).Select(index => (ushort)(2000 + index)).ToArray();
+        Assert.Equal(expected, stations.GetOrAddStation(1).ReadHoldingRegisters(0, 10));
+
+        MasterStatisticsSnapshot statistics = master.GetStatistics();
+        Assert.Equal(0, statistics.Timeouts);
+        Assert.Equal(0, statistics.Errors);
+        Assert.Equal(0, statistics.Retries);
+        Assert.True(statistics.SuccessfulExchanges >= 10);
+        await master.StopAsync();
+    }
+
+    [Fact]
+    public async Task RealTcpWriteTimeoutIsCountedAndNextCommandReconnects()
+    {
+        SlaveStationManager stations = new([1]);
+        await using SlaveService slave = new(stations);
+        using CancellationTokenSource timeout = new(TestTimeout);
+        await slave.StartTcpAsync(IPAddress.Loopback, 0, timeout.Token);
+        await using MasterService master = CreateMaster(slave.TcpEndPoint!.Port);
+        await master.StartAsync(timeout.Token);
+
+        slave.FaultInjector.Settings = new FaultInjectionSettings { Enabled = true, DropProbability = 1 };
+        await Assert.ThrowsAsync<TimeoutException>(() => master.ExecuteAsync(
+            1,
+            ModbusRequest.CreateWriteSingleRegister(0, 4321),
+            TimeSpan.FromMilliseconds(150),
+            0,
+            timeout.Token));
+
+        MasterStatisticsSnapshot afterTimeout = master.GetStatistics();
+        Assert.Equal(1, afterTimeout.Timeouts);
+        Assert.Equal(0, afterTimeout.Errors);
+
+        slave.FaultInjector.Settings = new FaultInjectionSettings();
+        ModbusResponse response = await master.ExecuteAsync(
+            1,
+            ModbusRequest.CreateRead(ModbusFunction.ReadHoldingRegisters, 0, 1),
+            cancellationToken: timeout.Token);
+        Assert.False(response.IsException);
+        Assert.Equal(1, master.GetStatistics().Reconnects);
+        await master.StopAsync();
+    }
+
+    [Fact]
+    public async Task RealTcpExceptionResponseCountsAsErrorOnly()
+    {
+        SlaveStationManager stations = new([1]);
+        await using SlaveService slave = new(stations);
+        using CancellationTokenSource timeout = new(TestTimeout);
+        await slave.StartTcpAsync(IPAddress.Loopback, 0, timeout.Token);
+        await using MasterService master = CreateMaster(slave.TcpEndPoint!.Port);
+        await master.StartAsync(timeout.Token);
+
+        slave.FaultInjector.Settings = new FaultInjectionSettings
+        {
+            Enabled = true,
+            ForcedExceptionCode = ModbusExceptionCode.IllegalDataAddress
+        };
+        ModbusResponse response = await master.ExecuteAsync(
+            1,
+            ModbusRequest.CreateWriteSingleRegister(5, 4321),
+            cancellationToken: timeout.Token);
+        Assert.True(response.IsException);
+        Assert.Equal(ModbusExceptionCode.IllegalDataAddress, response.ExceptionCode);
+
+        MasterStatisticsSnapshot statistics = master.GetStatistics();
+        Assert.Equal(1, statistics.CompletedCommands);
+        Assert.Equal(0, statistics.SuccessfulExchanges);
+        Assert.Equal(1, statistics.Errors);
+        Assert.Equal(0, statistics.Timeouts);
+        await master.StopAsync();
+    }
+
     private static MasterService CreateMaster(int port)
     {
         TcpTransport transport = new();

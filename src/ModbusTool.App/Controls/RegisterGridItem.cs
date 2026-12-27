@@ -27,6 +27,9 @@ public sealed class RegisterGridItem : ObservableObject
 
     public string AddressHex => $"0x{Address:X4}";
 
+    /// <summary>该行“值”单元格是否处于编辑状态；编辑期间跳过轮询回填，避免覆盖用户输入。</summary>
+    public bool IsValueEditing { get; set; }
+
     public string Value
     {
         get => _value;

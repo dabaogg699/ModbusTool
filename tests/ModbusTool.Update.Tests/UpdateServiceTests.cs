@@ -1,7 +1,9 @@
-﻿// © 2026 工控菜鸡刘 · ModbusTool · MIT License
+// © 2026 工控菜鸡刘 · ModbusTool · MIT License
 using System.IO.Compression;
 using System.Net;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
+using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -11,13 +13,13 @@ namespace ModbusTool.Update.Tests;
 public sealed class UpdateServiceTests
 {
     [Fact]
-    public void ManifestRejectsHttpAndInvalidMd5()
+    public void ManifestRejectsHttpAndInvalidSha256()
     {
-        UpdateManifest manifest = CreateManifest(CreatePackage(), Convert.ToHexString(MD5.HashData(CreatePackage())));
+        UpdateManifest manifest = CreateManifest(CreatePackage(), Sha256(CreatePackage()));
         manifest.Packages["win-x64"].Url = "http://updates.example.test/app.zip";
         Assert.Throws<InvalidDataException>(() => UpdateManifest.Parse(JsonSerializer.Serialize(manifest)));
 
-        manifest = CreateManifest(CreatePackage(), "bad-md5");
+        manifest = CreateManifest(CreatePackage(), "bad-sha256");
         Assert.Throws<InvalidDataException>(() => UpdateManifest.Parse(JsonSerializer.Serialize(manifest)));
     }
 
@@ -25,7 +27,7 @@ public sealed class UpdateServiceTests
     public async Task CheckReadsManifestAndSelectsCurrentArchitecture()
     {
         byte[] package = CreatePackage();
-        UpdateManifest manifest = CreateManifest(package, Md5(package));
+        UpdateManifest manifest = CreateManifest(package, Sha256(package));
         using UpdateService service = new(new FakeHandler(_ => JsonResponse(manifest)));
 
         UpdateCheckResult result = await service.CheckAsync(
@@ -42,7 +44,7 @@ public sealed class UpdateServiceTests
     public async Task CheckTreatsThreePartAndFourPartVersionsAsEqual()
     {
         byte[] package = CreatePackage();
-        UpdateManifest manifest = CreateManifest(package, Md5(package));
+        UpdateManifest manifest = CreateManifest(package, Sha256(package));
         manifest.Version = "1.0.0";
         using UpdateService service = new(new FakeHandler(_ => JsonResponse(manifest)));
 
@@ -54,13 +56,13 @@ public sealed class UpdateServiceTests
     }
 
     [Fact]
-    public async Task PrepareVerifiesMd5AndExtractsMainProgramAndUpdater()
+    public async Task PrepareVerifiesSha256AndExtractsMainProgramAndUpdater()
     {
         byte[] package = CreatePackage();
         using UpdateService service = new(new FakeHandler(_ => ByteResponse(package)));
 
         PreparedUpdate prepared = await service.PrepareAsync(
-            CreateCheckResult(package, Md5(package)),
+            CreateCheckResult(package, Sha256(package)),
             new UpdateSettings());
 
         Assert.Equal(package.LongLength, new FileInfo(prepared.PackagePath).Length);
@@ -70,16 +72,16 @@ public sealed class UpdateServiceTests
     }
 
     [Fact]
-    public async Task PrepareRejectsMd5Mismatch()
+    public async Task PrepareRejectsSha256Mismatch()
     {
         byte[] package = CreatePackage();
         using UpdateService service = new(new FakeHandler(_ => ByteResponse(package)));
 
         InvalidDataException exception = await Assert.ThrowsAsync<InvalidDataException>(() => service.PrepareAsync(
-            CreateCheckResult(package, new string('0', 32)),
+            CreateCheckResult(package, new string('0', 64)),
             new UpdateSettings()));
 
-        Assert.Contains("MD5", exception.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("SHA256", exception.Message, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -102,25 +104,111 @@ public sealed class UpdateServiceTests
         using UpdateService service = new(new FakeHandler(_ => ByteResponse(package)));
 
         InvalidDataException exception = await Assert.ThrowsAsync<InvalidDataException>(() => service.PrepareAsync(
-            CreateCheckResult(package, Md5(package)),
+            CreateCheckResult(package, Sha256(package)),
             new UpdateSettings()));
 
         Assert.Contains("非法路径", exception.Message);
     }
 
-    private static UpdateCheckResult CreateCheckResult(byte[] package, string md5)
+    [Fact]
+    public async Task CheckFailure404HasReadableCauseAndSuggestion()
     {
-        UpdateManifest manifest = CreateManifest(package, md5);
+        using UpdateService service = new(new FakeHandler(_ => new HttpResponseMessage(HttpStatusCode.NotFound)));
+        HttpRequestException exception = await Assert.ThrowsAsync<HttpRequestException>(() => service.CheckAsync(
+            UpdateSettings.DefaultManifestUrl,
+            new Version(1, 0, 0)));
+
+        Assert.Contains("HTTP 404", exception.Message);
+        Assert.Contains("可能原因", exception.Message);
+        Assert.Contains("建议", exception.Message);
+    }
+
+    [Fact]
+    public async Task CheckFailureNetworkDownHasReadableCauseAndSuggestion()
+    {
+        using UpdateService service = new(new FakeHandler(_ =>
+            throw new HttpRequestException("No such host is known", new SocketException((int)SocketError.HostNotFound))));
+        HttpRequestException exception = await Assert.ThrowsAsync<HttpRequestException>(() => service.CheckAsync(
+            UpdateSettings.DefaultManifestUrl,
+            new Version(1, 0, 0)));
+
+        Assert.Contains("断网", exception.Message);
+        Assert.Contains("可能原因", exception.Message);
+        Assert.Contains("建议", exception.Message);
+    }
+
+    [Fact]
+    public async Task CheckFailureCertificateErrorHasReadableCauseAndSuggestion()
+    {
+        using UpdateService service = new(new FakeHandler(_ =>
+            throw new HttpRequestException("SSL connection could not be established", new AuthenticationException("invalid certificate"))));
+        HttpRequestException exception = await Assert.ThrowsAsync<HttpRequestException>(() => service.CheckAsync(
+            UpdateSettings.DefaultManifestUrl,
+            new Version(1, 0, 0)));
+
+        Assert.Contains("证书", exception.Message);
+        Assert.Contains("可能原因", exception.Message);
+        Assert.Contains("建议", exception.Message);
+    }
+
+    [Fact]
+    public void UpdateSettingsDefaultManifestIsHttpsGitHubReleaseAsset()
+    {
+        UpdateSettings settings = new();
+        Assert.StartsWith("https://github.com/dabaogg699/ModbusTool/releases/", settings.ManifestUrl);
+        Assert.EndsWith("/update-manifest.json", settings.ManifestUrl);
+        Assert.False(settings.AutoCheck);
+        settings.Validate();
+    }
+
+    [Fact]
+    public async Task PrepareFailureCleansTemporaryDirectory()
+    {
+        byte[] package = CreatePackage();
+        using UpdateService service = new(new FakeHandler(_ => ByteResponse(package)));
+        string updatesRoot = Path.Combine(Path.GetTempPath(), "ModbusTool", "updates");
+        HashSet<string> before = Directory.Exists(updatesRoot)
+            ? Directory.GetDirectories(updatesRoot).Select(Path.GetFileName).OfType<string>().ToHashSet()
+            : [];
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => service.PrepareAsync(
+            CreateCheckResult(package, new string('0', 64)),
+            new UpdateSettings()));
+
+        string[] after = Directory.Exists(updatesRoot)
+            ? Directory.GetDirectories(updatesRoot).Select(Path.GetFileName).OfType<string>().Where(name => !before.Contains(name)).ToArray()
+            : [];
+        Assert.Empty(after);
+    }
+
+    [Fact]
+    public async Task PrepareSha256MismatchIsReadable()
+    {
+        byte[] package = CreatePackage();
+        using UpdateService service = new(new FakeHandler(_ => ByteResponse(package)));
+
+        InvalidDataException exception = await Assert.ThrowsAsync<InvalidDataException>(() => service.PrepareAsync(
+            CreateCheckResult(package, new string('0', 64)),
+            new UpdateSettings()));
+
+        Assert.Contains("SHA256", exception.Message);
+        Assert.Contains("可能原因", exception.Message);
+        Assert.Contains("建议", exception.Message);
+    }
+
+    private static UpdateCheckResult CreateCheckResult(byte[] package, string sha256)
+    {
+        UpdateManifest manifest = CreateManifest(package, sha256);
         string rid = RuntimeInformation.OSArchitecture == Architecture.X86 ? "win-x86" : "win-x64";
         return new UpdateCheckResult(true, new Version(1, 0, 0), new Version(1, 1, 0), manifest, manifest.Packages[rid], rid);
     }
 
-    private static UpdateManifest CreateManifest(byte[] package, string md5)
+    private static UpdateManifest CreateManifest(byte[] package, string sha256)
     {
         UpdatePackage updatePackage = new()
         {
             Url = "https://updates.example.test/app.zip",
-            Md5 = md5,
+            Sha256 = sha256,
             Size = package.LongLength
         };
         return new UpdateManifest
@@ -168,7 +256,7 @@ public sealed class UpdateServiceTests
         Content = new ByteArrayContent(bytes)
     };
 
-    private static string Md5(byte[] bytes) => Convert.ToHexString(MD5.HashData(bytes));
+    private static string Sha256(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes));
 
     private sealed class FakeHandler(Func<HttpRequestMessage, HttpResponseMessage> responseFactory) : HttpMessageHandler
     {

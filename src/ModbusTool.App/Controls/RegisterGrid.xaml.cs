@@ -183,6 +183,7 @@ public partial class RegisterGrid : UserControl
         {
             _editingItem = item;
             _editingOriginalValue = item.Value;
+            item.IsValueEditing = true;
         }
     }
 
@@ -215,6 +216,7 @@ public partial class RegisterGrid : UserControl
             return;
         }
 
+        item.IsValueEditing = false;
         string originalValue = ReferenceEquals(_editingItem, item) && _editingOriginalValue is not null
             ? _editingOriginalValue
             : item.Value;

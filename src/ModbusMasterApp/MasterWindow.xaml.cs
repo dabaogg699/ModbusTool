@@ -65,6 +65,9 @@ public partial class MasterWindow : Window
         {
             await MasterSessionsControl.LoadStartupAsync(null);
         }
+
+        // 可选启动检查（默认关闭）：读取 update-settings.json 后才联网，失败只写日志。
+        _ = UpdateCoordinator.RunStartupCheckAsync(this);
     }
 
     private void OnNavChecked(object sender, RoutedEventArgs e)
@@ -221,6 +224,11 @@ public partial class MasterWindow : Window
             ToolApp.Log.Write(ToolLogLevel.Error, "主站.操作", "重置为初始模板失败", exception);
             MessageBox.Show(this, exception.Message, "重置为初始模板", MessageBoxButton.OK, MessageBoxImage.Error);
         }
+    }
+
+    private void OnCheckUpdateClick(object sender, RoutedEventArgs e)
+    {
+        new UpdateWindow { Owner = this }.ShowDialog();
     }
 
     private void OnHelpClick(object sender, RoutedEventArgs e)

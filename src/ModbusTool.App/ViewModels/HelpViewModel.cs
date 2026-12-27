@@ -63,6 +63,8 @@ public sealed class HelpViewModel
                     new HelpEntry("报文监视器", "支持按方向、站号、功能码筛选报文；CRC错误标红、异常响应标橙。"),
                     new HelpEntry("日志查看", "按日志级别、分类、关键字筛选，支持日志导出，携带会话ID、站号、功能码、报文摘要、通信耗时。"),
                     new HelpEntry("通信设置", "TCP默认127.0.0.1:502本地环回测试；RTU串口预置常用波特率，支持自定义非标波特率。"),
+                    new HelpEntry("错误诊断", "状态栏与健康面板把超时、CRC校验失败和Modbus异常码转换为“可能原因+建议动作”，日志同步记录；健康面板显示响应时间、重连次数、超时数与丢弃轮询数。"),
+                    new HelpEntry("检查更新", "右上角刷新按钮手动检查版本清单；可在弹窗开启启动时自动检查（默认关闭）。发现新版本仅提醒并打开GitHub Releases下载页，不自动下载安装。"),
                     new HelpEntry("资源释放", "关闭Tab标签自动释放串口、Socket等通信资源。")
                 ]),
             new HelpSection(
@@ -98,6 +100,7 @@ public sealed class HelpViewModel
                     new HelpEntry("故障注入", "支持模拟丢包、CRC错误、异常响应、延时报文，用于验证主站异常处理逻辑。"),
                     new HelpEntry("报文监视器", "支持按方向、站号、功能码、关键字筛选报文；CRC错误标红、异常响应标橙。"),
                     new HelpEntry("日志查看", "按日志级别、分类、关键字筛选，支持日志导出，记录通信耗时、异常详情。"),
+                    new HelpEntry("检查更新", "右上角刷新按钮手动检查版本清单；可在弹窗开启启动时自动检查（默认关闭）。发现新版本仅提醒并打开GitHub Releases下载页，不自动下载安装。"),
                     new HelpEntry("数据安全", "所有站号的数据区相互独立，程序退出时自动原子保存，避免寄存器数据损坏。")
                 ]),
             new HelpSection(

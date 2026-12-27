@@ -43,6 +43,8 @@ public partial class TrendChart : UserControl
     private readonly DispatcherTimer _refreshTimer;
     private int _pendingCount;
     private bool _autoScale;
+    private double _yAxisRange = 1d;
+    private readonly ScottPlot.TickGenerators.NumericAutomatic _yTickGenerator;
 
     // 采样来自通信线程，只能读取普通字段；PauseButton 等 WPF 控件仅允许 UI 线程访问。
     private volatile bool _isPaused;
@@ -61,6 +63,14 @@ public partial class TrendChart : UserControl
             LabelFormatter = value => value.ToString("HH:mm:ss"),
             MaxTickCount = 8
         };
+        // 纵轴刻度：限制最大刻度数与最小间距，标签按当前量程动态决定小数位，窄量程不再重复堆叠同一数值。
+        _yTickGenerator = new ScottPlot.TickGenerators.NumericAutomatic
+        {
+            MaxTickCount = 7,
+            MinimumTickSpacing = 30,
+            LabelFormatter = value => TrendAxis.FormatYLabel(value, _yAxisRange)
+        };
+        plot.Axes.Left.TickGenerator = _yTickGenerator;
         plot.Axes.Bottom.Label.Text = "时间";
         plot.Axes.Left.Label.Text = "数值";
         ApplyAxisFont();
@@ -406,10 +416,45 @@ public partial class TrendChart : UserControl
     {
         if (_autoScale)
         {
-            PlotView.Plot.Axes.AutoScale();
+            ApplyAutoScale();
         }
 
         PlotView.Refresh();
+    }
+
+    /// <summary>
+    /// 按可见曲线的采样点显式计算边界：横轴至少保留 30 秒窗口（避免单个点被 ScottPlot 默认缩放撑成 24 小时），
+    /// 纵轴跨度不足时强制展开并按量程刷新刻度小数位。
+    /// </summary>
+    private void ApplyAutoScale()
+    {
+        List<(double X, double Y)> visible = [];
+        List<(double X, double Y)> all = [];
+        foreach (SeriesState state in _series.Values)
+        {
+            foreach ((double x, double y, bool isBreak) in state.Points)
+            {
+                if (isBreak || double.IsNaN(x) || double.IsNaN(y))
+                {
+                    continue;
+                }
+
+                all.Add((x, y));
+                if (state.Legend.IsVisible)
+                {
+                    visible.Add((x, y));
+                }
+            }
+        }
+
+        List<(double X, double Y)> points = visible.Count > 0 ? visible : all;
+        if (!TrendAxis.TryComputeLimits(points, out TrendAxisLimits limits))
+        {
+            return;
+        }
+
+        _yAxisRange = limits.Top - limits.Bottom;
+        PlotView.Plot.Axes.SetLimits(limits.Left, limits.Right, limits.Bottom, limits.Top);
     }
 
     private bool TryDequeuePending([NotNullWhen(true)] out TrendChartPoint? point)
@@ -428,13 +473,14 @@ public partial class TrendChart : UserControl
         if (sender is CheckBox { Tag: Guid id } checkBox && _series.TryGetValue(id, out SeriesState? state))
         {
             bool visible = checkBox.IsChecked == true;
+            state.Legend.IsVisible = visible;
             foreach (Scatter plottable in state.Plottables)
             {
                 plottable.IsVisible = visible;
             }
 
             HideTracker();
-            PlotView.Refresh();
+            RefreshWithScale();
         }
     }
 
@@ -681,7 +727,7 @@ public partial class TrendChart : UserControl
     {
         HideTracker();
         _autoScale = true;
-        PlotView.Plot.Axes.AutoScale();
+        ApplyAutoScale();
         PlotView.Refresh();
     }
 

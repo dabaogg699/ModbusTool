@@ -8,7 +8,11 @@ public partial class App : Application
 {
     protected override void OnStartup(StartupEventArgs e)
     {
-        AppHost.OnStartup(this, "ModbusSlave", e);
+        if (!AppHost.OnStartup(this, "ModbusSlave", e))
+        {
+            base.OnStartup(e);
+            return;
+        }
         base.OnStartup(e);
         SlaveWindow window = new();
         MainWindow = window;

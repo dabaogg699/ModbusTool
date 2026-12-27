@@ -67,11 +67,22 @@ public sealed class SlaveStationManager : IDisposable
 
     public bool RemoveStation(byte unitId)
     {
+        ModbusDataStore? removed;
         lock (_sync)
         {
             ArgumentGuard.ThrowIfDisposed(_disposed, this);
-            return _stations.Remove(unitId);
+            if (!_stations.Remove(unitId, out removed))
+            {
+                return false;
+            }
+
+            // 同步从销毁列表移除，避免反复删站/重载配置后旧数据区（每站约 512 KB）长期累积。
+            _allStores.Remove(removed);
         }
+
+        // 删除站点只允许在从站离线时进行，此时没有在途请求，可以安全释放旧存储的内部锁。
+        removed.Dispose();
+        return true;
     }
 
     public bool TryGetStation(byte unitId, out ModbusDataStore? store)

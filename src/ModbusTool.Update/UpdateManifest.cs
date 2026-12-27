@@ -78,15 +78,15 @@ public sealed class UpdateManifest
 public sealed class UpdatePackage
 {
     public string Url { get; set; } = string.Empty;
-    public string Md5 { get; set; } = string.Empty;
+    public string Sha256 { get; set; } = string.Empty;
     public long Size { get; set; }
 
     public void Validate()
     {
         UpdateUri.ValidateHttps(Url, "安装包地址");
-        if (Md5 is null || Md5.Length != 32 || !Md5.All(Uri.IsHexDigit))
+        if (Sha256 is null || Sha256.Length != 64 || !Sha256.All(Uri.IsHexDigit))
         {
-            throw new InvalidDataException("安装包 MD5 必须是 32 位十六进制文本。");
+            throw new InvalidDataException("安装包 SHA256 必须是 64 位十六进制文本。");
         }
 
         if (Size <= 0)

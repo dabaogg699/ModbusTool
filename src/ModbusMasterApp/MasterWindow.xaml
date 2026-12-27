@@ -16,6 +16,9 @@
         <Border Background="{DynamicResource HeaderBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1" Padding="12,6">
             <DockPanel LastChildFill="False">
                 <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
+                    <Button Content="&#xE895;" Width="30" Padding="0" Click="OnCheckUpdateClick" Margin="0,0,4,0"
+                            Style="{StaticResource IconButton}" FontFamily="{StaticResource IconFontFamily}"
+                            ToolTip="检查更新（读取版本清单，不自动下载安装）" />
                     <Button Content="&#xE897;" Width="30" Padding="0" Click="OnHelpClick" Margin="0,0,4,0"
                             Style="{StaticResource IconButton}" FontFamily="{StaticResource IconFontFamily}"
                             ToolTip="查看会话、点位、报文与趋势操作说明" />

@@ -48,6 +48,7 @@ public sealed class MasterService : IAsyncDisposable
         _transport.FrameSent += OnTransportFrameSent;
         _transport.FrameReceived += OnTransportFrameReceived;
         _transport.Disconnected += OnTransportDisconnected;
+        _transport.Error += OnTransportError;
     }
 
     public bool IsRunning
@@ -72,6 +73,9 @@ public sealed class MasterService : IAsyncDisposable
     public event EventHandler<MasterResponseEventArgs>? ResponseReceived;
 
     public event EventHandler<MasterErrorEventArgs>? CommandFailed;
+
+    /// <summary>传输层错误（如收到无法解析的坏帧）；与具体命令无关，供上层写入诊断日志。</summary>
+    public event EventHandler<TransportErrorEventArgs>? TransportError;
 
     public MasterStatisticsSnapshot GetStatistics() => _statistics.Snapshot();
 
@@ -204,6 +208,7 @@ public sealed class MasterService : IAsyncDisposable
         _transport.FrameSent -= OnTransportFrameSent;
         _transport.FrameReceived -= OnTransportFrameReceived;
         _transport.Disconnected -= OnTransportDisconnected;
+        _transport.Error -= OnTransportError;
         _queue.Dispose();
         await _transport.DisposeAsync().ConfigureAwait(false);
         GC.SuppressFinalize(this);
@@ -381,7 +386,6 @@ public sealed class MasterService : IAsyncDisposable
                 .WaitAsync(command.ResponseTimeout, cancellationToken)
                 .ConfigureAwait(false);
             _statistics.IncrementCompleted();
-            _statistics.RecordResponse(result.ResponseTime);
             if (result.Response.IsException)
             {
                 _statistics.IncrementErrors();
@@ -389,6 +393,7 @@ public sealed class MasterService : IAsyncDisposable
             }
             else
             {
+                _statistics.RecordResponse(result.ResponseTime);
                 RecordHistory(command.Schedule, result.PointValues);
             }
 
@@ -561,6 +566,17 @@ public sealed class MasterService : IAsyncDisposable
         lock (_pendingSync)
         {
             _pending?.Completion.TrySetException(new IOException("The Modbus connection was disconnected."));
+        }
+    }
+
+    private void OnTransportError(object? sender, TransportErrorEventArgs args)
+    {
+        try
+        {
+            TransportError?.Invoke(this, args);
+        }
+        catch
+        {
         }
     }
 

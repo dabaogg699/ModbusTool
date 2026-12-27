@@ -176,6 +176,59 @@ if (-not $InstallerOnly -and (Test-Path $output)) {
 $setupDirectory = Join-Path $output "Setup"
 $portableDirectory = Join-Path $output "Portable"
 
+function Write-UpdateManifest {
+    param(
+        [Parameter(Mandatory = $true)][string]$OutputDirectory,
+        [Parameter(Mandatory = $true)][string]$ReleaseVersion,
+        [Parameter(Mandatory = $true)][string]$Notes
+    )
+
+    # 更新清单（G14）：程序内“检查更新”读取版本与下载提示，不自动下载安装。
+    # url 指向 GitHub Release 同名资产（tag 约定 v<版本>）；默认通道 win-x64 优先安装版 net8，缺失时回退免安装框架依赖 zip。
+    $downloadBase = "https://github.com/dabaogg699/ModbusTool/releases/download/v$ReleaseVersion"
+    $candidates = [ordered]@{}
+    $setupNet8 = Join-Path $OutputDirectory "Setup\ModbusTool-v$ReleaseVersion-Setup-net8.exe"
+    $setupNet6 = Join-Path $OutputDirectory "Setup\ModbusTool-v$ReleaseVersion-Setup-net6.exe"
+    $portableNet8Fd = Join-Path $OutputDirectory "Portable\ModbusTool-v$ReleaseVersion-Portable-net8-fd.zip"
+    $portableNet6Fd = Join-Path $OutputDirectory "Portable\ModbusTool-v$ReleaseVersion-Portable-net6-fd.zip"
+    $portableNet8Sc = Join-Path $OutputDirectory "Portable\ModbusTool-v$ReleaseVersion-Portable-net8-sc.zip"
+    $portableNet6Sc = Join-Path $OutputDirectory "Portable\ModbusTool-v$ReleaseVersion-Portable-net6-sc.zip"
+    if (Test-Path $setupNet8) { $candidates["win-x64"] = $setupNet8 }
+    elseif (Test-Path $portableNet8Fd) { $candidates["win-x64"] = $portableNet8Fd }
+    if (Test-Path $setupNet6) { $candidates["win-x64-net6"] = $setupNet6 }
+    elseif (Test-Path $portableNet6Fd) { $candidates["win-x64-net6"] = $portableNet6Fd }
+    if (Test-Path $portableNet8Sc) { $candidates["win-x64-net8-selfcontained"] = $portableNet8Sc }
+    if (Test-Path $portableNet6Sc) { $candidates["win-x64-net6-selfcontained"] = $portableNet6Sc }
+
+    if ($candidates.Count -eq 0) {
+        Write-Host "未找到可写入更新清单的产物，跳过 update-manifest.json。"
+        return $null
+    }
+
+    $packages = [ordered]@{}
+    foreach ($channel in $candidates.Keys) {
+        $path = $candidates[$channel]
+        $hash = Get-FileHash -Path $path -Algorithm SHA256
+        $item = Get-Item $path
+        $packages[$channel] = [ordered]@{
+            url = "$downloadBase/$($item.Name)"
+            sha256 = $hash.Hash.ToLowerInvariant()
+            size = $item.Length
+        }
+    }
+
+    $manifest = [ordered]@{
+        schemaVersion = 1
+        version = $ReleaseVersion
+        notes = $Notes
+        packages = $packages
+    }
+    $manifestPath = Join-Path $OutputDirectory "update-manifest.json"
+    [IO.File]::WriteAllText($manifestPath, ($manifest | ConvertTo-Json -Depth 6), $utf8)
+    Write-Host "更新清单：$manifestPath"
+    return $manifestPath
+}
+
 # InstallerOnly 分支：补产安装包使用相同 Setup 目录与新命名。
 if ($InstallerOnly) {
     $setupDirectory = Join-Path $output "Setup"
@@ -401,17 +454,69 @@ if ($InstallerOnly) {
     $hashFile = Join-Path $output "SHA256SUMS.txt"
     $hashLines = @()
     if (Test-Path $hashFile) {
-        $hashLines = @(Get-Content $hashFile | Where-Object { $_ -notmatch '\s+ModbusTool-.*-Setup-.*\.exe$' })
+        $hashLines = @(Get-Content $hashFile | Where-Object { $_ -notmatch '\s+(Setup/)?ModbusTool-.*-Setup-.*\.exe$' })
     }
 
     foreach ($setupPath in $setupPaths) {
         $hash = Get-FileHash -Path $setupPath -Algorithm SHA256
         $item = Get-Item $setupPath
-        $hashLines += ("{0}  {1}" -f $hash.Hash.ToLowerInvariant(), $item.Name)
+        # 与完整发布路径一致：使用相对 publish/ 的路径，保留 Setup/ 分层，保证根目录可直接校验。
+        $relativeName = $item.FullName.Substring($output.Length).TrimStart('\').Replace('\', '/')
+        $hashLines += ("{0}  {1}" -f $hash.Hash.ToLowerInvariant(), $relativeName)
         Write-Host ("  {0}  {1:N2} MB  {2}" -f $item.Name, ($item.Length / 1MB), $hash.Hash.ToLowerInvariant())
     }
 
     [IO.File]::WriteAllLines($hashFile, ($hashLines | Sort-Object { ($_ -split '\s{2}', 2)[1] }), $utf8)
+
+    # 安装包就绪后重建更新清单（默认通道指向 Setup-net8），并同步其 SHA256SUMS 条目。
+    $manifestPath = Write-UpdateManifest -OutputDirectory $output -ReleaseVersion $Version -Notes "详见 https://github.com/dabaogg699/ModbusTool/releases/tag/v$Version"
+    if ($null -ne $manifestPath) {
+        $hashLines = @($hashLines | Where-Object { $_ -notmatch '\s+update-manifest\.json$' })
+        $manifestHash = Get-FileHash -Path $manifestPath -Algorithm SHA256
+        $hashLines += ("{0}  {1}" -f $manifestHash.Hash.ToLowerInvariant(), "update-manifest.json")
+        [IO.File]::WriteAllLines($hashFile, ($hashLines | Sort-Object { ($_ -split '\s{2}', 2)[1] }), $utf8)
+    }
+
+    # 补产安装包后同步 Release 文案，加入 Setup 段，避免文案与实际产物不一致。
+    $releaseCopy = Join-Path $output "RELEASE-COPY.txt"
+    if (Test-Path $releaseCopy) {
+        $releaseLines = @(Get-Content $releaseCopy)
+        if (-not ($releaseLines -match '📦 安装版')) {
+            $setupLines = New-Object System.Collections.Generic.List[string]
+            $setupLines.Add("📦 安装版（Setup，支持快捷方式、mbwork 文件关联、控制面板卸载）")
+            foreach ($variant in $variants) {
+                $setupLines.Add("- ModbusTool-v$Version-Setup-$($variant.ShortName).exe｜适用于 $($variant.TargetOs)，需要 $($variant.RuntimeName)")
+            }
+            $setupLines.Add("")
+            [IO.File]::WriteAllLines($releaseCopy, ($setupLines + $releaseLines), $utf8)
+        }
+    }
+    else {
+        # 文案缺失（如待验收期间被移除）时按 publish/ 实际产物重建，保证与交付物一一对应。
+        $releaseLines = New-Object System.Collections.Generic.List[string]
+        $releaseLines.Add("📦 安装版（Setup，支持快捷方式、mbwork 文件关联、控制面板卸载）")
+        foreach ($variant in $variants) {
+            $releaseLines.Add("- ModbusTool-v$Version-Setup-$($variant.ShortName).exe｜适用于 $($variant.TargetOs)，需要 $($variant.RuntimeName)")
+        }
+        $releaseLines.Add("")
+        $releaseLines.Add("📦 免安装版（Portable，解压直接运行）")
+        $portableDir = Join-Path $output "Portable"
+        if (Test-Path $portableDir) {
+            foreach ($portableFile in (Get-ChildItem -Path $portableDir -File | Sort-Object Name)) {
+                $releaseLines.Add("- Portable/$($portableFile.Name)")
+            }
+            $releaseLines.Add("")
+        }
+        $sourceZipFile = Get-ChildItem -Path $output -Filter "ModbusTool-v$Version-Source.zip" -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($null -ne $sourceZipFile) {
+            $releaseLines.Add("📜 源码包")
+            $releaseLines.Add("- $($sourceZipFile.Name)")
+            $releaseLines.Add("")
+        }
+        $releaseLines.Add("校验文件：SHA256SUMS.txt")
+        [IO.File]::WriteAllLines($releaseCopy, $releaseLines, $utf8)
+    }
+
     Write-Host "安装包补产完成，未修改 version.json。"
     return
 }
@@ -554,7 +659,7 @@ if (-not $NoZip) {
     # 源码包：排除构建产物、发布目录、本地 IDE 缓存与 docs/archive 历史归档。
     $sourceZip = Join-Path $output "ModbusTool-v$Version-Source.zip"
     $sourceStage = Join-Path ([IO.Path]::GetTempPath()) "modbus-source-$([Guid]::NewGuid().ToString('N'))"
-    robocopy $root $sourceStage /E /XD bin obj .trae .vs publish TestResults (Join-Path $root "docs\archive") /NFL /NDL /NJH /NJS /NP | Out-Null
+    robocopy $root $sourceStage /E /XD bin obj .trae .vs .workbuddy .screenshots publish TestResults (Join-Path $root "docs\archive") /NFL /NDL /NJH /NJS /NP | Out-Null
     # robocopy 0–7 均表示复制完成；8 及以上为失败，必须中止且不能登记发布。
     if ($LASTEXITCODE -ge 8) {
         throw "源码暂存失败，robocopy 退出码：$LASTEXITCODE。"
@@ -584,6 +689,12 @@ if (-not $NoZip) {
     $artifacts.Add($sourceZip)
 }
 
+# 更新清单（G14）：供应用内“检查更新”读取版本与下载提示，需与产物一并上传到同一 Release。
+$manifestPath = Write-UpdateManifest -OutputDirectory $output -ReleaseVersion $Version -Notes "详见 https://github.com/dabaogg699/ModbusTool/releases/tag/v$Version"
+if ($null -ne $manifestPath) {
+    $artifacts.Add($manifestPath)
+}
+
 # 统一输出交付物大小与 SHA256，便于校验下载完整性；并生成 Release 展示文案。
 if ($artifacts.Count -gt 0) {
     $hashLines = New-Object System.Collections.Generic.List[string]
@@ -605,20 +716,24 @@ if ($artifacts.Count -gt 0) {
 
     # Release 展示文案：按安装版/免安装版分组，含适用系统与运行时依赖，发布时直接复制。
     $releaseNoteLines = New-Object System.Collections.Generic.List[string]
-    $releaseNoteLines.Add("📦 安装版（Setup，支持快捷方式、mbwork 文件关联、控制面板卸载）")
-    foreach ($variant in $variants) {
-        $releaseNoteLines.Add("- ModbusTool-v$Version-Setup-$($variant.ShortName).exe｜适用于 $($variant.TargetOs)，需要 $($variant.RuntimeName)")
+    $portableExtension = if ($null -ne $sevenZip) { '.7z' } else { '.zip' }
+    $setupFiles = @(Get-ChildItem -Path $setupDirectory -Filter "ModbusTool-v$Version-Setup-*.exe" -ErrorAction SilentlyContinue)
+    if ($setupFiles.Count -gt 0) {
+        $releaseNoteLines.Add("📦 安装版（Setup，支持快捷方式、mbwork 文件关联、控制面板卸载）")
+        foreach ($variant in $variants) {
+            $releaseNoteLines.Add("- ModbusTool-v$Version-Setup-$($variant.ShortName).exe｜适用于 $($variant.TargetOs)，需要 $($variant.RuntimeName)")
+        }
+        $releaseNoteLines.Add("")
     }
-    $releaseNoteLines.Add("")
     $releaseNoteLines.Add("📦 免安装版（Portable，解压直接运行）")
     $releaseNoteLines.Add("✅ 轻量版（框架依赖-fd，推荐，体积小）")
     foreach ($variant in $variants) {
-        $releaseNoteLines.Add("- ModbusTool-v$Version-Portable-$($variant.ShortName)-fd.7z｜$($variant.TargetOs)，依赖.NET$($variant.RuntimeMajor)")
+        $releaseNoteLines.Add("- ModbusTool-v$Version-Portable-$($variant.ShortName)-fd$portableExtension｜$($variant.TargetOs)，依赖.NET$($variant.RuntimeMajor)")
     }
     $releaseNoteLines.Add("")
     $releaseNoteLines.Add("✅ 离线版（自包含-sc，自带运行时，裸机使用）")
     foreach ($variant in $variants) {
-        $releaseNoteLines.Add("- ModbusTool-v$Version-Portable-$($variant.ShortName)-sc.7z｜$($variant.TargetOs)，无需预装运行时")
+        $releaseNoteLines.Add("- ModbusTool-v$Version-Portable-$($variant.ShortName)-sc$portableExtension｜$($variant.TargetOs)，无需预装运行时")
     }
     $releaseNoteLines.Add("")
     $releaseNoteLines.Add("📜 源码包")
