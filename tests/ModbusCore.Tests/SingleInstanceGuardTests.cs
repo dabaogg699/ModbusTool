@@ -9,16 +9,16 @@ public sealed class SingleInstanceGuardTests
     public void SecondInstanceWithSameKeyIsRejectedAndDifferentProductAllowed()
     {
         string scope = "S-1-5-21-test-" + Guid.NewGuid().ToString("N");
-        using SingleInstanceGuard first = SingleInstanceGuard.TryAcquire("ModbusMaster", scope, includeGlobalScope: false);
+        using SingleInstanceGuard first = SingleInstanceGuard.TryAcquire("ModbusMaster", scope);
         Assert.True(first.IsFirstInstance);
         Assert.Null(first.Warning);
         Assert.Contains("ModbusMaster", first.InstanceName);
 
-        using SingleInstanceGuard second = SingleInstanceGuard.TryAcquire("ModbusMaster", scope, includeGlobalScope: false);
+        using SingleInstanceGuard second = SingleInstanceGuard.TryAcquire("ModbusMaster", scope);
         Assert.False(second.IsFirstInstance);
 
         // 主站与从站必须允许同时运行。
-        using SingleInstanceGuard slave = SingleInstanceGuard.TryAcquire("ModbusSlave", scope, includeGlobalScope: false);
+        using SingleInstanceGuard slave = SingleInstanceGuard.TryAcquire("ModbusSlave", scope);
         Assert.True(slave.IsFirstInstance);
     }
 
@@ -26,11 +26,11 @@ public sealed class SingleInstanceGuardTests
     public void DisposingFirstInstanceReleasesMutexForRelaunch()
     {
         string scope = "S-1-5-21-test-" + Guid.NewGuid().ToString("N");
-        SingleInstanceGuard first = SingleInstanceGuard.TryAcquire("ModbusSlave", scope, includeGlobalScope: false);
+        SingleInstanceGuard first = SingleInstanceGuard.TryAcquire("ModbusSlave", scope);
         Assert.True(first.IsFirstInstance);
         first.Dispose();
 
-        using SingleInstanceGuard relaunched = SingleInstanceGuard.TryAcquire("ModbusSlave", scope, includeGlobalScope: false);
+        using SingleInstanceGuard relaunched = SingleInstanceGuard.TryAcquire("ModbusSlave", scope);
         Assert.True(relaunched.IsFirstInstance);
     }
 
@@ -38,7 +38,7 @@ public sealed class SingleInstanceGuardTests
     public void MutexNameIncludesSanitizedUserScope()
     {
         string scope = "S-1-5-21-1000/domain\\user";
-        using SingleInstanceGuard guard = SingleInstanceGuard.TryAcquire("ModbusMaster", scope, includeGlobalScope: false);
+        using SingleInstanceGuard guard = SingleInstanceGuard.TryAcquire("ModbusMaster", scope);
         Assert.DoesNotContain("/", guard.InstanceName);
         Assert.DoesNotContain("\\", guard.InstanceName);
         Assert.Contains("S-1-5-21-1000_domain_user", guard.InstanceName);

@@ -2,55 +2,52 @@
 namespace ModbusCore.Common;
 
 /// <summary>
-/// 进程级单实例守卫：按应用名 + 用户范围（SID）创建命名 Mutex。
-/// 优先获取会话级（Local）与全局（Global）互斥；Global 权限不足时降级为会话级，
-/// 从而避免同一用户重复启动同一程序并发写 %APPDATA% 数据，同时允许主站与从站各自运行。
+/// 进程级单实例守卫：按应用名 + 用户范围（SID）创建会话级（Local）命名 Mutex。
+/// 主站与从站使用不同应用名，可同时运行；同一程序的第二实例会被拒绝，
+/// 避免两个进程并发写 %APPDATA% 下的工作区、配置与数据文件。
 /// </summary>
 public sealed class SingleInstanceGuard : IDisposable
 {
-    private readonly List<Mutex> _mutexes = [];
+    private readonly Mutex? _mutex;
     private bool _disposed;
 
-    private SingleInstanceGuard(string instanceName, bool isFirstInstance, string? warning)
+    private SingleInstanceGuard(string instanceName, bool isFirstInstance, string? warning, Mutex? mutex = null)
     {
         InstanceName = instanceName;
         IsFirstInstance = isFirstInstance;
         Warning = warning;
+        _mutex = mutex;
     }
 
-    private SingleInstanceGuard(string instanceName, bool isFirstInstance, string? warning, List<Mutex> owned)
-        : this(instanceName, isFirstInstance, warning)
-    {
-        _mutexes.AddRange(owned);
-    }
-
-    /// <summary>逻辑实例名（不含 Local\/Global\ 前缀），便于日志定位。</summary>
+    /// <summary>逻辑实例名（不含 Local\ 前缀），便于日志定位。</summary>
     public string InstanceName { get; }
 
-    /// <summary>是否成功成为当前用户范围内的首个实例。</summary>
+    /// <summary>是否成功成为当前用户/会话内的首个实例。</summary>
     public bool IsFirstInstance { get; }
 
-    /// <summary>降级/创建失败说明；正常时为 null。</summary>
+    /// <summary>极少数创建失败/降级说明；正常时为 null。</summary>
     public string? Warning { get; }
 
-    public static SingleInstanceGuard TryAcquire(
-        string applicationKey,
-        string userScope,
-        bool includeGlobalScope = true)
+    public static SingleInstanceGuard TryAcquire(string applicationKey, string userScope)
     {
         ArgumentGuard.ThrowIfNullOrWhiteSpace(applicationKey);
         ArgumentGuard.ThrowIfNullOrWhiteSpace(userScope);
         string baseName = $"ModbusTool.{Sanitize(applicationKey)}.{Sanitize(userScope)}";
         string localName = "Local\\" + baseName;
-        Mutex local;
-        bool localCreated;
         try
         {
-            local = new Mutex(true, localName, out localCreated);
+            Mutex mutex = new(true, localName, out bool createdNew);
+            if (!createdNew)
+            {
+                mutex.Dispose();
+                return new SingleInstanceGuard(baseName, false, null);
+            }
+
+            return new SingleInstanceGuard(baseName, true, null, mutex);
         }
         catch (UnauthorizedAccessException)
         {
-            // 同名会话级互斥已存在但当前完整性级别无权打开（如已有管理员实例），视为已在运行。
+            // 同名互斥已存在但当前完整性级别无权打开（如已有管理员实例），视为已在运行。
             return new SingleInstanceGuard(baseName, false, null);
         }
         catch (Exception exception)
@@ -60,50 +57,6 @@ public sealed class SingleInstanceGuard : IDisposable
                 true,
                 $"会话级单实例互斥创建失败，已跳过单实例保护：{exception.Message}");
         }
-
-        if (!localCreated)
-        {
-            local.Dispose();
-            return new SingleInstanceGuard(baseName, false, null);
-        }
-
-        List<Mutex> owned = [local];
-        string? warning = null;
-        if (includeGlobalScope)
-        {
-            string globalName = "Global\\" + baseName;
-            try
-            {
-                Mutex global = new(true, globalName, out bool globalCreated);
-                if (globalCreated)
-                {
-                    owned.Add(global);
-                }
-                else
-                {
-                    global.Dispose();
-                    ReleaseOwned(owned);
-                    return new SingleInstanceGuard(baseName, false, null);
-                }
-            }
-            catch (UnauthorizedAccessException)
-            {
-                // 已存在但无权打开 → 视为已有实例；确实不存在且系统禁止创建 → 降级为会话级互斥。
-                if (GlobalMutexExists(globalName))
-                {
-                    ReleaseOwned(owned);
-                    return new SingleInstanceGuard(baseName, false, null);
-                }
-
-                warning = "全局单实例互斥不可用，已降级为会话级互斥。";
-            }
-            catch (Exception exception)
-            {
-                warning = $"全局单实例互斥不可用，已降级为会话级互斥：{exception.Message}";
-            }
-        }
-
-        return new SingleInstanceGuard(baseName, true, warning, owned);
     }
 
     public void Dispose()
@@ -114,52 +67,27 @@ public sealed class SingleInstanceGuard : IDisposable
         }
 
         _disposed = true;
-        ReleaseOwned(_mutexes);
-        _mutexes.Clear();
-    }
+        if (_mutex is null)
+        {
+            return;
+        }
 
-    private static bool GlobalMutexExists(string name)
-    {
         try
         {
-            using Mutex existing = Mutex.OpenExisting(name);
-            return true;
-        }
-        catch (UnauthorizedAccessException)
-        {
-            return true;
-        }
-        catch (WaitHandleCannotBeOpenedException)
-        {
-            return false;
+            _mutex.ReleaseMutex();
         }
         catch (Exception)
         {
-            return false;
+            // 非持有线程或已释放：忽略，最终以 Dispose 关闭句柄。
         }
-    }
-
-    private static void ReleaseOwned(List<Mutex> mutexes)
-    {
-        foreach (Mutex mutex in mutexes)
+        finally
         {
             try
             {
-                mutex.ReleaseMutex();
+                _mutex.Dispose();
             }
             catch (Exception)
             {
-                // 非持有线程或已释放：忽略，最终以 Dispose 关闭句柄。
-            }
-            finally
-            {
-                try
-                {
-                    mutex.Dispose();
-                }
-                catch (Exception)
-                {
-                }
             }
         }
     }

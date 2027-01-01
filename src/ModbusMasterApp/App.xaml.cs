@@ -16,7 +16,7 @@ public partial class App : Application
         base.OnStartup(e);
         MasterWindow window = new(AppHost.ResolveWorkspacePath(e.Args));
         MainWindow = window;
-        AppHost.EnableActivationHandling(window, "ModbusMaster");
+        AppHost.EnableActivationHandling(window, "ModbusMaster", window.OpenWorkspaceFromExternal);
         window.Show();
     }
 

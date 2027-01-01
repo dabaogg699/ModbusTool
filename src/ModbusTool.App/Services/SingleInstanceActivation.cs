@@ -1,83 +1,217 @@
 // © 2026 工控菜鸡刘 · ModbusTool · MIT License
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Interop;
+using System.Windows.Threading;
 
 namespace ModbusTool.App.Services;
 
 /// <summary>
-/// 单实例激活通道：广播已注册窗口消息，已有实例收到后恢复并激活主窗口。
-/// 消息名按产品区分，主站与从站互不干扰；广播不可用时第二实例仍会给出中文提示后退出。
+/// 单实例激活与工作区路径传递通道：使用 WM_COPYDATA 向同产品已运行实例发送激活请求
+/// （可携带 UTF-16 工作区路径），通过返回值确认送达；消息名按产品区分，主站与从站互不干扰。
 /// </summary>
 public static class SingleInstanceActivation
 {
-    private const int HwndBroadcast = 0xFFFF;
+    private const int WmCopyData = 0x004A;
+    private const uint SmtoAbortIfHung = 0x0002;
     private const int SwRestore = 9;
 
     public static string BuildMessageName(string productName) =>
         $"ModbusTool.{productName.Trim()}.Activate";
 
-    /// <summary>通知已运行实例激活主窗口（尽力而为，不抛出）。</summary>
-    public static void RequestActivate(string productName)
+    /// <summary>
+    /// 尝试激活已运行实例并传递可选工作区路径；成功返回 true（第二实例应直接退出，不再弹窗）。
+    /// 跨完整性级别可能被 UIPI 拦截，此时返回 false 并由调用方显示自动关闭提示。
+    /// </summary>
+    public static bool TryActivateExisting(string productName, string? workspacePath)
     {
+        uint magic = RegisterWindowMessage(BuildMessageName(productName));
+        if (magic == 0)
+        {
+            return false;
+        }
+
+        byte[]? payload = string.IsNullOrWhiteSpace(workspacePath)
+            ? null
+            : Encoding.Unicode.GetBytes(workspacePath + "\0");
+        IntPtr dataPointer = IntPtr.Zero;
         try
         {
-            uint message = RegisterWindowMessage(BuildMessageName(productName));
-            if (message != 0)
+            if (payload is not null)
             {
-                PostMessage(new IntPtr(HwndBroadcast), message, IntPtr.Zero, IntPtr.Zero);
+                dataPointer = Marshal.AllocHGlobal(payload.Length);
+                Marshal.Copy(payload, 0, dataPointer, payload.Length);
             }
+
+            CopyDataStruct data = new()
+            {
+                dwData = new UIntPtr(magic),
+                cbData = payload?.Length ?? 0,
+                lpData = dataPointer
+            };
+            bool delivered = false;
+            EnumWindows((hwnd, _) =>
+            {
+                if (delivered)
+                {
+                    return false;
+                }
+
+                if (!IsWindowVisible(hwnd))
+                {
+                    return true;
+                }
+
+                IntPtr sent = SendMessageTimeout(
+                    hwnd,
+                    WmCopyData,
+                    IntPtr.Zero,
+                    ref data,
+                    SmtoAbortIfHung,
+                    800,
+                    out IntPtr result);
+                if (sent != IntPtr.Zero && result != IntPtr.Zero)
+                {
+                    delivered = true;
+                    return false;
+                }
+
+                return true;
+            }, IntPtr.Zero);
+            return delivered;
         }
         catch (Exception)
         {
-            // 激活属于体验优化：失败不能阻止第二实例显示提示并退出。
+            return false;
+        }
+        finally
+        {
+            if (dataPointer != IntPtr.Zero)
+            {
+                Marshal.FreeHGlobal(dataPointer);
+            }
         }
     }
 
-    /// <summary>在主窗口创建后挂接激活消息处理。</summary>
-    public static void EnableActivationHandling(Window window, string productName)
+    /// <summary>在主窗口创建后挂接 WM_COPYDATA 激活消息处理，可选回调接收工作区路径。</summary>
+    public static void EnableActivationHandling(
+        Window window,
+        string productName,
+        Action<string?>? onWorkspacePath = null)
     {
         ArgumentNullException.ThrowIfNull(window);
-        uint message = RegisterWindowMessage(BuildMessageName(productName));
-        if (message == 0)
+        uint magic = RegisterWindowMessage(BuildMessageName(productName));
+        if (magic == 0)
         {
             return;
+        }
+
+        void Attach()
+        {
+            IntPtr handle = new WindowInteropHelper(window).Handle;
+            if (handle == IntPtr.Zero)
+            {
+                return;
+            }
+
+            HwndSource? source = HwndSource.FromHwnd(handle);
+            if (source is null)
+            {
+                return;
+            }
+
+            source.AddHook((IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled) =>
+            {
+                if (msg != WmCopyData || lParam == IntPtr.Zero)
+                {
+                    return IntPtr.Zero;
+                }
+
+                CopyDataStruct data = Marshal.PtrToStructure<CopyDataStruct>(lParam);
+                if (data.dwData != new UIntPtr(magic))
+                {
+                    return IntPtr.Zero;
+                }
+
+                string? path = null;
+                try
+                {
+                    if (data.cbData > 0 && data.lpData != IntPtr.Zero)
+                    {
+                        byte[] buffer = new byte[data.cbData];
+                        Marshal.Copy(data.lpData, buffer, 0, buffer.Length);
+                        path = Encoding.Unicode.GetString(buffer).TrimEnd('\0');
+                    }
+                }
+                catch (Exception)
+                {
+                    path = null;
+                }
+
+                BringToFront(window, hwnd);
+                try
+                {
+                    onWorkspacePath?.Invoke(string.IsNullOrWhiteSpace(path) ? null : path);
+                }
+                catch (Exception)
+                {
+                    // 已运行实例处理失败不能影响其继续运行。
+                }
+
+                handled = true;
+                return new IntPtr(1);
+            });
         }
 
         if (new WindowInteropHelper(window).Handle != IntPtr.Zero)
         {
-            Attach(window, message);
+            Attach();
         }
         else
         {
-            window.SourceInitialized += (_, _) => Attach(window, message);
+            window.SourceInitialized += (_, _) => Attach();
         }
     }
 
-    private static void Attach(Window window, uint message)
+    /// <summary>
+    /// 激活失败（如跨完整性级别被 UIPI 拦截）时的提示窗口：非阻塞风险，最多显示 4 秒自动关闭，
+    /// 保证第二实例不会长期驻留。
+    /// </summary>
+    public static void ShowActivationFailedNotice(string productName, bool hadWorkspacePath)
     {
-        IntPtr handle = new WindowInteropHelper(window).Handle;
-        if (handle == IntPtr.Zero)
+        string text = $"{productName} 已在运行，但未能自动切换窗口（可能权限级别不同）。\n\n请在任务栏切换到已打开的窗口。";
+        if (hadWorkspacePath)
         {
-            return;
+            text += "\n本次要打开的工作区文件未发送成功，请在现有窗口中使用【打开】手动选择该文件；原文件未被修改。";
         }
 
-        HwndSource? source = HwndSource.FromHwnd(handle);
-        if (source is null)
+        Window notice = new()
         {
-            return;
-        }
-
-        source.AddHook((IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled) =>
-        {
-            if (msg == unchecked((int)message))
+            Title = "程序已在运行",
+            Width = 460,
+            SizeToContent = SizeToContent.Height,
+            WindowStartupLocation = WindowStartupLocation.CenterScreen,
+            ResizeMode = ResizeMode.NoResize,
+            ShowInTaskbar = false,
+            Topmost = true,
+            Content = new TextBlock
             {
-                BringToFront(window, hwnd);
-                handled = true;
+                Text = text,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(20),
+                FontSize = 13
             }
-
-            return IntPtr.Zero;
-        });
+        };
+        DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(4) };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            notice.Close();
+        };
+        notice.Loaded += (_, _) => timer.Start();
+        notice.ShowDialog();
     }
 
     private static void BringToFront(Window window, IntPtr handle)
@@ -99,12 +233,36 @@ public static class SingleInstanceActivation
         }
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CopyDataStruct
+    {
+        public UIntPtr dwData;
+        public int cbData;
+        public IntPtr lpData;
+    }
+
+    private delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsWindowVisible(IntPtr hwnd);
+
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern uint RegisterWindowMessage(string message);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+    private static extern IntPtr SendMessageTimeout(
+        IntPtr hWnd,
+        uint msg,
+        IntPtr wParam,
+        ref CopyDataStruct lParam,
+        uint flags,
+        uint timeout,
+        out IntPtr result);
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

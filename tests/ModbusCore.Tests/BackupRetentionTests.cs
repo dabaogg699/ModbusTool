@@ -45,8 +45,11 @@ public sealed class BackupRetentionTests
             string recent = Path.Combine(directory, "update-settings.json.corrupt-20261231000000000");
             File.WriteAllText(expired, "old");
             File.WriteAllText(recent, "new");
+            string manual = Path.Combine(directory, "手动备份-勿删.zip");
+            File.WriteAllText(manual, "manual");
             File.SetLastWriteTimeUtc(expired, now.AddDays(-400));
             File.SetLastWriteTimeUtc(recent, now.AddDays(-1));
+            File.SetLastWriteTimeUtc(manual, now.AddDays(-500));
 
             BackupCleanupResult result = BackupRetention.Cleanup(directory, utcNow: now);
 
@@ -54,6 +57,64 @@ public sealed class BackupRetentionTests
             Assert.Equal(1, result.RemainingCount);
             Assert.False(File.Exists(expired));
             Assert.True(File.Exists(recent));
+            Assert.True(File.Exists(manual));
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
+    public void CleanupSortsByFilenameTimestampAndIgnoresNonBackupFiles()
+    {
+        string directory = CreateTemporaryDirectory();
+        try
+        {
+            DateTime nowLocal = DateTime.Now;
+            DateTime localNow = new(nowLocal.Year, nowLocal.Month, nowLocal.Day, nowLocal.Hour, nowLocal.Minute, nowLocal.Second, DateTimeKind.Local);
+            DateTime utcNow = localNow.ToUniversalTime();
+            string newest = Path.Combine(directory, "slave-config.json.corrupt-" + localNow.ToString("yyyyMMddHHmmssfff"));
+            string older = Path.Combine(directory, "slave-config.json.corrupt-" + localNow.AddHours(-1).ToString("yyyyMMddHHmmssfff"));
+            string oldest = Path.Combine(directory, "slave-config.json.corrupt-" + localNow.AddHours(-2).ToString("yyyyMMddHHmmssfff"));
+            string manual = Path.Combine(directory, "用户手工备份.mbwork.bak");
+            foreach (string path in new[] { newest, older, oldest, manual })
+            {
+                File.WriteAllText(path, "x");
+            }
+
+            // 故意倒置修改时间：复制/同步会改 mtime，保留顺序必须优先按文件名时间戳。
+            File.SetLastWriteTimeUtc(newest, utcNow.AddDays(-10));
+            File.SetLastWriteTimeUtc(older, utcNow);
+            File.SetLastWriteTimeUtc(oldest, utcNow);
+            File.SetLastWriteTimeUtc(manual, utcNow.AddDays(-500));
+
+            BackupCleanupResult result = BackupRetention.Cleanup(directory, maxFileCount: 1, utcNow: utcNow);
+
+            Assert.Equal(2, result.DeletedCount);
+            Assert.Equal(1, result.RemainingCount);
+            Assert.True(File.Exists(newest));
+            Assert.False(File.Exists(older));
+            Assert.False(File.Exists(oldest));
+            Assert.True(File.Exists(manual));
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
+    public void UsageCountsOnlyCorruptBackups()
+    {
+        string directory = CreateTemporaryDirectory();
+        try
+        {
+            File.WriteAllText(Path.Combine(directory, "a.corrupt-1"), "1234");
+            File.WriteAllText(Path.Combine(directory, "用户手工文件.txt"), "1234567890");
+            BackupUsage usage = BackupRetention.GetUsage(directory);
+            Assert.Equal(1, usage.FileCount);
+            Assert.Equal(4, usage.TotalBytes);
         }
         finally
         {

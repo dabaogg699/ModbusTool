@@ -21,17 +21,19 @@ public static class AppHost
         ArgumentNullException.ThrowIfNull(application);
         App.SetLogPrefix(productName);
 
-        // 单实例守卫：按程序名 + 用户 SID 区分，主站与从站可同时运行，同一程序重复启动直接提示并退出。
+        // 单实例守卫：按程序名 + 用户 SID 区分，主站与从站可同时运行。
+        // 第二实例优先激活已有窗口并传递命令行工作区路径；送达即静默退出，失败才显示 4 秒自动关闭提示。
         _singleInstanceGuard = SingleInstanceGuard.TryAcquire(productName, GetUserScope());
         if (!_singleInstanceGuard.IsFirstInstance)
         {
             _startupAborted = true;
-            SingleInstanceActivation.RequestActivate(productName);
-            MessageBox.Show(
-                $"{productName} 已在运行。\n\n同一程序只允许运行一个实例，避免同时写入用户数据。\n已尝试切换到现有窗口；如未切换，请在任务栏中选择已打开的窗口。",
-                "程序已在运行",
-                MessageBoxButton.OK,
-                MessageBoxImage.Information);
+            string? workspacePath = ResolveWorkspacePath(e.Args);
+            bool delivered = SingleInstanceActivation.TryActivateExisting(productName, workspacePath);
+            if (!delivered)
+            {
+                SingleInstanceActivation.ShowActivationFailedNotice(productName, workspacePath is not null);
+            }
+
             application.Shutdown(0);
             return false;
         }
@@ -138,10 +140,13 @@ public static class AppHost
         return System.Reflection.Assembly.GetEntryAssembly()?.GetName().Version ?? new Version(1, 0, 0);
     }
 
-    /// <summary>主窗口创建后挂接单实例激活消息（由第二实例广播触发恢复/置前）。</summary>
-    public static void EnableActivationHandling(Window window, string productName)
+    /// <summary>主窗口创建后挂接单实例激活消息（由第二实例发送 WM_COPYDATA 触发恢复/置前与可选工作区打开）。</summary>
+    public static void EnableActivationHandling(
+        Window window,
+        string productName,
+        Action<string?>? onWorkspacePath = null)
     {
-        SingleInstanceActivation.EnableActivationHandling(window, productName);
+        SingleInstanceActivation.EnableActivationHandling(window, productName, onWorkspacePath);
     }
 
     private static void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
