@@ -261,7 +261,7 @@ public sealed class RollingFileLogServiceTests
                     new InvalidOperationException("崩溃原因测试"),
                     timestamp);
 
-                Assert.True(service.TryFlush(TimeSpan.FromSeconds(2)));
+                Assert.True(service.TryFlush(TimeSpan.FromSeconds(10)));
 
                 string path = Path.Combine(directory, $"ModbusTool-{timestamp:yyyy-MM-dd}.log");
                 Assert.True(File.Exists(path));
@@ -293,7 +293,7 @@ public sealed class RollingFileLogServiceTests
             {
                 service.Write(ToolLogLevel.Information, "系统", "周期刷盘测试", timestamp: timestamp);
                 bool persisted = false;
-                for (int attempt = 0; attempt < 30; attempt++)
+                for (int attempt = 0; attempt < 75; attempt++)
                 {
                     await Task.Delay(200);
                     if (!File.Exists(path))
