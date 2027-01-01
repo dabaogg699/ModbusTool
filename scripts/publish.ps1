@@ -22,7 +22,7 @@
     2. 前置校验全部通过后，清空输出目录，避免旧文件混入本次交付。
     3. 对每个目标框架与模式执行 Release 发布；主从站共用同一程序目录，避免重复依赖。
     4. 剔除 PDB、多余多国语言资源与 Assets 副本，仅保留 zh-Hans。
-    5. 写入 about.json，并附带 README、LICENSE、version.json 与 docs/help 离线帮助。
+    5. 附带 README、LICENSE、version.json 与 docs/help 离线帮助（About 页面信息来自代码常量，不再分发废弃的 about.json）。
     6. 默认仅生成标准 ZIP；指定 -SevenZip 且本机有 7-Zip 时额外生成固实压缩 .7z。
     7. 指定 -Installer 时调用 Inno Setup 生成 net8/net6 两个安装包（需本机已安装 Inno Setup 6）。
     8. 计算全部交付物 SHA256，写入 publish/SHA256SUMS.txt。
@@ -375,20 +375,6 @@ function Copy-RuntimeDocuments {
     }
 
     $global:LASTEXITCODE = 0
-
-    # G11 起界面不再读取 about.json，此处仅保留可编辑模板，署名与 About 定稿保持一致。
-    $aboutTemplate = [ordered]@{
-        Author = "工控菜鸡刘"
-        Description = "面向工业现场的 Modbus 主站 / 从站双独立调试程序，支持 Modbus TCP 与 Modbus RTU。"
-        FeatureSummary = ""
-        Copyright = ""
-        SelfDevelopedNote = ""
-        ModbusCoreNote = ""
-    }
-    [IO.File]::WriteAllText(
-        (Join-Path $AppDirectory "about.json"),
-        ($aboutTemplate | ConvertTo-Json -Depth 3),
-        $utf8)
 }
 
 function Resolve-SevenZip {
@@ -748,18 +734,18 @@ if ($null -ne $manifestPath) {
 # 统一输出交付物大小与 SHA256，便于校验下载完整性；并生成 Release 展示文案。
 if ($artifacts.Count -gt 0) {
     $hashLines = New-Object System.Collections.Generic.List[string]
-    $artifactRelativeNames = New-Object System.Collections.Generic.List[string]
+    $artifactFileNames = New-Object System.Collections.Generic.List[string]
     Write-Host ""
     Write-Host "交付物："
     foreach ($artifact in ($artifacts | Sort-Object)) {
         $hash = Get-FileHash -Path $artifact -Algorithm SHA256
         $item = Get-Item $artifact
-        # SHA256SUMS.txt 中使用相对 publish/ 的路径，保留 Setup/Portable 分层。
-        $relativeName = $item.FullName.Substring($output.Length).TrimStart('\').Replace('\', '/')
+        # GitHub Release 资产为扁平文件名；SHA256SUMS.txt 只写文件名，确保用户下载到同一目录后可直接校验。
+        $fileName = $item.Name
         $size = "{0:N2} MB" -f ($item.Length / 1MB)
-        $hashLines.Add(("{0}  {1}" -f $hash.Hash.ToLowerInvariant(), $relativeName))
-        $artifactRelativeNames.Add($relativeName)
-        Write-Host ("  {0}  {1}  {2}" -f $relativeName, $size, $hash.Hash.ToLowerInvariant())
+        $hashLines.Add(("{0}  {1}" -f $hash.Hash.ToLowerInvariant(), $fileName))
+        $artifactFileNames.Add($fileName)
+        Write-Host ("  {0}  {1}  {2}" -f $fileName, $size, $hash.Hash.ToLowerInvariant())
     }
 
     $hashFile = Join-Path $output "SHA256SUMS.txt"
@@ -797,16 +783,35 @@ if ($artifacts.Count -gt 0) {
         $releaseNoteLines.Add("- ModbusTool-v$Version-Source.zip")
     }
     $releaseNoteLines.Add("")
-    $releaseNoteLines.Add("📤 上传资产清单（必须与 SHA256SUMS.txt 一致，缺一不可）")
-    foreach ($relativeName in $artifactRelativeNames) {
-        $releaseNoteLines.Add("- $relativeName")
-    }
-    $releaseNoteLines.Add("- SHA256SUMS.txt")
-    $releaseNoteLines.Add("说明：RELEASE-COPY.txt 仅为 Release Notes 草稿，不作为下载资产上传。")
+    $releaseNoteLines.Add("📁 资产命名说明：GitHub Release 附件为扁平文件名，无 Setup/Portable 前缀目录；本地 publish/ 下的 Setup/、Portable/ 仅用于分类。")
+    $releaseNoteLines.Add("")
+    $releaseNoteLines.Add("🔐 校验下载文件（与 SHA256SUMS.txt 放在同一目录）")
+    $releaseNoteLines.Add("- Linux / Git Bash：sha256sum -c SHA256SUMS.txt")
+    $releaseNoteLines.Add("- Windows PowerShell：Get-FileHash .\<文件名> -Algorithm SHA256 后与 SHA256SUMS.txt 对照")
+    $releaseNoteLines.Add("")
+    $releaseNoteLines.Add("⚠️ 已知限制")
+    $releaseNoteLines.Add("- 检查更新当前仅提醒新版本并打开 GitHub Releases 页面，不自动下载或替换程序；自动下载安装链路为预留能力。")
+    $releaseNoteLines.Add("- net6 与 net8 安装版共用程序目录，同一台机器只允许安装一个变体；切换前需先卸载。")
+    $releaseNoteLines.Add("- 免安装版（Portable）的配置、模板与日志仍写入 %APPDATA%\ModbusTool，不写入程序目录。")
+    $releaseNoteLines.Add("- 安装包未做代码签名，Windows SmartScreen 可能显示「未知发布者」，请先核对 SHA256。")
+    $releaseNoteLines.Add("- net6 版面向 Windows 7 SP1 及以上，旧系统部署前建议先实机冒烟；Windows 10 1809 及以上请使用 net8 版。")
+    $releaseNoteLines.Add("- fd 免安装包需安装对应主版本的 .NET Desktop Runtime；sc 免安装包自带运行时，无需预装。")
 
     $releaseNoteFile = Join-Path $output "RELEASE-COPY.txt"
     [IO.File]::WriteAllLines($releaseNoteFile, $releaseNoteLines, $utf8)
     Write-Host "Release 文案：$releaseNoteFile"
+
+    # 内部上传清单独立成文件，不混入对外 Release Notes；该文件与 RELEASE-COPY.txt 均不上传为 Release 资产。
+    $uploadLines = New-Object System.Collections.Generic.List[string]
+    $uploadLines.Add("# 内部上传资产清单：GitHub Release 附件为以下扁平文件名（与 SHA256SUMS.txt 一致，缺一不可）")
+    foreach ($fileName in $artifactFileNames) {
+        $uploadLines.Add($fileName)
+    }
+    $uploadLines.Add("SHA256SUMS.txt")
+    $uploadLines.Add("# 说明：RELEASE-COPY.txt 与 UPLOAD-ASSETS.txt 均为内部文件，不作为 Release 资产上传。")
+    $uploadFile = Join-Path $output "UPLOAD-ASSETS.txt"
+    [IO.File]::WriteAllLines($uploadFile, $uploadLines, $utf8)
+    Write-Host "内部上传清单：$uploadFile"
 }
 
 # 暂存目录只服务本次发布，完成后清理，保持 publish/ 只含交付物。

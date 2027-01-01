@@ -8,9 +8,9 @@
 
 | 优先级 | 事项 | 来源 | 目标批次 | 状态 / 理由 |
 |---|---|---|---|---|
-| P0-1 | 推送本地提交并确认双目标 CI 绿；按 prerelease 顺序完成 U3/U4（net8+net6）与安装卸载；转正式并打 tag | Q-18/Q-26 | v1.2.1 收口 | 本地发布提交/预登记/重打/校验已完成；**当前网络写请求被重置且 `gh` 未登录，push/上传受阻** |
+| P0-1 | 推送本地提交并确认双目标 CI 绿；按 prerelease 顺序完成 U3/U4（net8+net6）与安装卸载；转正式并打 tag | Q-18/Q-26 | v1.2.1 收口 | 本地发布提交/预登记/重打/校验已完成，main 已推送且 CI 全绿（`ce2af18` run `52105073768`）；**待人工上传 prerelease 资产、实测 U3/U4 与打 tag** |
 | P0-2 | 配置损坏安全加载统一管线 + 校验左移 + 语义异常分离（Q-01～Q-05、Q-07、Q-08、Q-13、Q-15、Q-19、Q-20；独立核验问题见质量报告 §15/§16） | 质量报告/增量评审 | v1.2.1 | **已完成并复测**：SafeConfigLoader/ConfigValidationException、AtomicFile、368 项测试、安装器卸载优雅关闭与双变体互斥、TcpTransport 并发修复、主站保存闸门与从站保存守卫 |
-| P0-3 | 产物校验与发布 SOP：`verify-release.ps1`（PS5.1 兼容 + 产物=提交硬检查）、变异测试、`RELEASE-COPY` 上传资产清单、两阶段发布 | Q-26 | v1.2.1 | 脚本已完成并通过变异测试；SOP 见 §4 |
+| P0-3 | 产物校验与发布 SOP：`verify-release.ps1`（PS5.1 兼容 + 产物=提交硬检查 + SUMS 扁平唯一匹配）、变异测试（8 项注入）、`RELEASE-COPY` 公开稿与 `UPLOAD-ASSETS` 内部清单拆分、两阶段发布 | Q-26/P2-A | v1.2.1 | 脚本已完成并通过变异测试（9/9）；SOP 见 §4 |
 | P0-4 | 崩溃兜底（Q-21）：同步 Flush → 中文对话框 → 可选 minidump | 增量评审 | v1.2.2 | 硬崩溃丢最后日志、无用户提示 |
 | P0-5 | 从站 `data.bin` 滚动备份（Q-24） | 增量评审 | v1.2.2 | 断电/损坏丢全部寄存器现值 |
 | P0-6 | 从站错误引导 + USB-485 排查清单 + 时间约定收口（Q-06/Q-25）；Q-09～Q-16 低项清理 | 质量报告 | v1.2.2 | 与主站引导表对齐；清单文档成本低 |
@@ -72,12 +72,12 @@
 
 ## 4. 发布 SOP（两阶段，阶段 A 起固定执行）
 
-1. **发布提交**：提交代码与测试；在 `version.json.released` 预登记当前版本、补 CHANGELOG 日期与验收记录；确认 `git status --porcelain` 为空；推送并确认 GitHub Actions 双目标 build + test + PowerShell 双解析绿。
-2. **构建**：在干净发布提交上执行 `scripts\publish.ps1 -Installer`（默认仅 `.zip`，需要 `.7z` 才加 `-SevenZip`；默认不修改 `version.json`；源码包取自 `git archive HEAD` 并排除 `docs/archive`）。
-3. **校验**：执行 `scripts\verify-release.ps1`（PS 5.1 与 pwsh 7 均须可运行），必须 0 失败；执行 `scripts\test-verify-release.ps1`，全部变异必须被拦截。检查项含工作区干净、`version.json.released` 已登记、Setup/Portable 主程序 `ProductVersion=<版本>+<HEAD>`、Source.zip 与 HEAD 一致、SUMS/RELEASE-COPY/上传集合一致。
-4. **上传集合**：严格按 `RELEASE-COPY.txt` 的“上传资产清单”上传（与 `SHA256SUMS.txt` 完全一致：Setup×2、Portable zip×4、Source.zip、`update-manifest.json`、`SHA256SUMS.txt`；可选 7z；签名落地后含两份 `.sig`）。`RELEASE-COPY.txt` 仅作 Release Notes 草稿，不上传。
-5. **prerelease 实测**：创建 `v<版本>` prerelease，用资产实测 **net8 与 net6 两套 U3/U4**（net6 必须选到 `win-x64-net6`）、安装/卸载（含运行中实例优雅关闭）与双变体互斥（先装 net8 再装 net6 应被阻止），复验 README 1:1 走查。
-6. **转正式**：转 latest；打 tag 指向发布提交（`released` 已在提交内，无需回填）；Release Notes 合并自上次发布以来的全部版本条目；随后 `version.ps1 bump` 进入下一版本。
+1. **发布提交**：提交代码与测试；在 `version.json.released` 预登记当前版本、补 CHANGELOG 日期（须为实际发布日，跨天先改日期）与验收记录；确认 `git status --porcelain` 为空；推送并确认 GitHub Actions 双目标 build + test + PowerShell 双解析绿。
+2. **构建**：在干净发布提交上执行 `scripts\publish.ps1 -Installer`（默认仅 `.zip`，需要 `.7z` 才加 `-SevenZip`；默认不修改 `version.json`；源码包取自 `git archive HEAD` 并排除 `docs/archive`）。`-InstallerOnly` 有意跳过预登记门禁，仅限补产安装包。
+3. **校验**：执行 `scripts\verify-release.ps1`（PS 5.1 与 pwsh 7 均须可运行），必须 0 失败；执行 `scripts\test-verify-release.ps1`，基线通过且全部 8 项变异均被拦截（9 项结果）。检查项含工作区干净、`version.json.released` 已登记、Setup/Portable 主程序 `ProductVersion=<版本>+<HEAD>`、Source.zip 与 HEAD 共有文件子集逐文件一致（排除 docs/archive）、`SHA256SUMS.txt` 扁平文件名（禁止目录分隔符且发布目录唯一匹配）、`UPLOAD-ASSETS.txt` 与实际上传集合一致、`RELEASE-COPY.txt` 公开稿不含内部清单。
+4. **上传集合**：严格按 `UPLOAD-ASSETS.txt` 上传（与 `SHA256SUMS.txt` 完全一致：Setup×2、Portable zip×4、Source.zip、`update-manifest.json`、`SHA256SUMS.txt`；可选 7z；签名落地后含两份 `.sig`）。GitHub Release 附件为扁平文件名，无 `Setup/`/`Portable/` 前缀。`RELEASE-COPY.txt`（公开 Release Notes）与 `UPLOAD-ASSETS.txt`（内部清单）均不上传。
+5. **prerelease 实测**：创建 `v<版本>` prerelease 上传扁平资产，实测 **net8 与 net6 两套 U3/U4**（net6 必须验证选到 `win-x64-net6`）、安装/卸载（含运行中实例优雅关闭）与双变体互斥（先装 net8 再装 net6 应被阻止），复验 README 1:1 走查。U3/U4 用临时高版本清单（如 1.2.2，经 `update-settings.json` 的 `ManifestUrl` 指向 raw HTTPS）避免“版本相等不提示”；prerelease 期间弹窗跳转 `releases/latest` 会指向旧版，手动打开 `releases/tag/v<版本>` 核对。Win7 SP1 条件允许时做真机冒烟（KB4474419/KB4490628、net6 sc 解压运行、WPF 渲染），否则 Release Notes 明示未实机验证。prerelease 失败需撤回 `version.json.released` 预登记并恢复 CHANGELOG 日期后重走流程。
+6. **转正式**：转 latest；打 tag `v<版本>` 指向已绿 CI 的最终提交（`released` 已在提交内，无需回填）；Release Notes 合并自上次发布以来的全部版本条目；转 latest 后不得替换资产；随后 `version.ps1 bump` 进入下一版本。
 7. 归档证据到 `docs/archive/acceptance/<批次>/`。
 
 ## 5. 固定质量门禁
@@ -95,7 +95,7 @@
 |---|---|---|
 | 源码与测试 | `src/`、`tests/`（含参数化回归用例）；CI 配置与 trx 归档 | 每批 |
 | 发布产物 | `Setup/ModbusTool-v<版本>-Setup-net8.exe`、`Setup-...-net6.exe`；`Portable/...-fd|sc.zip|7z`；`Source.zip` | 每次发版 |
-| 更新资产 | `update-manifest.json`（v1.3.0 起附 `.sig`）、`SHA256SUMS.txt`（v1.3.0 起附 `.sig`）、`RELEASE-COPY.txt`（Release Notes 草稿，不上传） | 每次发版 |
+| 更新资产 | `update-manifest.json`（v1.3.0 起附 `.sig`）、`SHA256SUMS.txt`（扁平文件名，v1.3.0 起附 `.sig`）、`RELEASE-COPY.txt`（公开 Release Notes，不上传）、`UPLOAD-ASSETS.txt`（内部上传清单，不上传） | 每次发版 |
 | 校验与发布脚本 | `scripts/verify-release.ps1`、`scripts/test-verify-release.ps1`（已完成）、`scripts/qa-smoke.ps1`、`scripts/soak-test.ps1`、Release 自动化脚本（E） | A/B、E |
 | 质量与验收 | `docs/dev/v1.2.1-quality-report.md`、`docs/dev/g1x-acceptance.md`、`docs/archive/acceptance/<批次>/` | 每批 |
 | 设计文档 | `docs/dev/update-signing-design.md`（已完成）；审计日志/连接状态机设计随 C1 补充 | A、C1 |
@@ -123,7 +123,7 @@
 6. **Release 自动化**：A 阶段先完整演练两阶段发布 SOP 并写成 checklist，E 阶段再做脚本自动化。
 7. **Q 编号留痕**：CHANGELOG/Release Notes 用 `(Q-xx)` 映射修复版本，每批次记录新增/重开/逃逸缺陷数。
 8. **签名算法（本轮拍板）**：选 ECDSA P-256 + SHA-256（BCL 内置零依赖），不选 Ed25519；固定 IEEE P1363 64 字节签名、算法/keyId 白名单、口令保护 PKCS#8 离线私钥、v1.3.0 信任锚带外核对、重放降级测试、同时签名 `SHA256SUMS.txt`、清单上限 1 MB。
-9. **发布流程（本轮拍板）**：两阶段发布（发布提交预登记 released → 干净提交构建 → verify/变异测试 → 上传 → 打 tag）；`publish.ps1` 默认不改 `version.json`、默认仅 zip；上传集合与 `SHA256SUMS.txt`/`RELEASE-COPY.txt` 三者同源，RELEASE-COPY 不上传。
+9. **发布流程（本轮拍板）**：两阶段发布（发布提交预登记 released → 干净提交构建 → verify/变异测试 → 上传 → 打 tag）；`publish.ps1` 默认不改 `version.json`、默认仅 zip；上传集合与 `SHA256SUMS.txt`/`UPLOAD-ASSETS.txt` 同源且为扁平文件名，GitHub 附件无前缀目录；`RELEASE-COPY.txt` 为公开 Release Notes，与 `UPLOAD-ASSETS.txt` 均不上传；发布日期须为实际发布日。
 10. **安装器双变体（本轮拍板）**：net6/net8 共用程序目录，安装器检测另一变体已安装则提示先卸载并中止；不做目录隔离，避免破坏旧版升级路径与快捷方式。
 11. **异常分类（本轮拍板）**：物理损坏（JSON/IO/权限）→ 备份+默认回退；语义非法（`ConfigValidationException`）→ 保留原文件、不备份、中文提示引导修正。
 12. **待拍板（下一轮前）**：P1-1 更新包契约（当前 `PrepareAsync`/`Updater` 未接线，与 Setup/Portable 产物不一致）；.NET 8 已 EOL，主线迁 .NET 10 LTS、net6 冻结为 Win7 遗留通道（先做 ScottPlot 等兼容 spike）；国内多镜像分发（manifest `urls: []`）。
@@ -134,6 +134,6 @@
 |---|---|---|
 | 1 | 修发布前硬伤：verify BOM、net6 更新通道、安装器双变体互斥 | **已完成**：verify PS5.1/PS7 解析通过；net6 选 `win-*-net6` 并补测试；安装器阻断双变体覆盖并实测 |
 | 2 | 修异常分类：`ConfigValidationException` 保留原文件 | **已完成**：主/从站启动保留原文件、不备份、中文提示；Port=70000/ByteOrder=99/站号 0 测试通过 |
-| 3 | 理顺发布顺序与产物一致性 + verify 变异测试 | **已完成**：两阶段发布（未预登记拒绝构建，已移除 `-Register`/`-NoRegister`）、默认 ZIP、Source.zip 严格取自 HEAD（共有子集）、SUMS/RELEASE-COPY 同源、7 项变异测试 |
-| 4 | push → CI 绿 → prerelease → net8/net6 实测 U3/U4 + 安装卸载 | **受阻**：本地发布提交、重打、校验、安装/卸载与互斥实测已完成；push 写请求被重置、`gh` 未登录，CI/U3/U4/上传待网络恢复 |
+| 3 | 理顺发布顺序与产物一致性 + verify 变异测试 | **已完成**：两阶段发布（未预登记拒绝构建，已移除 `-Register`/`-NoRegister`）、默认 ZIP、Source.zip 与 HEAD 共有子集逐文件一致、SUMS 扁平文件名与 GitHub 附件兼容、RELEASE-COPY 公开稿与 UPLOAD-ASSETS 内部清单拆分、8 项变异注入（9 项结果）、停止分发废弃 about.json、日期统一 2027-01-01 |
+| 4 | push → CI 绿 → prerelease → net8/net6 实测 U3/U4 + 安装卸载 | **部分完成**：本地发布提交、重打、校验（2565+/0 失败）、8 项变异（9/9）、安装/卸载与互斥实测已完成；main 已推送且 CI 绿；待人工上传 prerelease 9 个扁平资产并按 §4 实测 U3/U4（临时高版本清单）、Win7 冒烟与打 tag |
 | 5 | 签名按 ECDSA P-256 出实现细则，v1.2.2 收 Q-21/Q-24/Q-06 + 脚本 | **部分完成**：签名设计已改为 ECDSA P-256 并补 6 细节；v1.2.2 热修与脚本排入下一批次 |

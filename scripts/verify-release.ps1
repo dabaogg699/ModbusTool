@@ -5,11 +5,11 @@
 
 .DESCRIPTION
     发版前在 publish/ 上执行，替代人工逐项核对：
-    1. 必需产物齐全（Setup×2、Portable net8/net6 × fd/sc、Source.zip、update-manifest.json、SHA256SUMS.txt、RELEASE-COPY.txt）。
+    1. 必需产物齐全（Setup×2、Portable net8/net6 × fd/sc、Source.zip、update-manifest.json、SHA256SUMS.txt、RELEASE-COPY.txt、UPLOAD-ASSETS.txt）。
     2. 目录中不存在非当前版本的历史产物或临时文件。
-    3. SHA256SUMS.txt 中每条哈希重算一致，且与实际产物一一对应（无遗漏、无多余）。
+    3. SHA256SUMS.txt 使用扁平文件名（禁止目录分隔符），每条哈希重算一致，且与实际产物一一对应（无遗漏、无多余）。
     4. update-manifest.json 版本、通道、URL、SHA256、大小与本地产物一致。
-    5. RELEASE-COPY.txt 覆盖全部交付物且版本号一致。
+    5. RELEASE-COPY.txt 为公开稿并覆盖全部交付物且版本号一致；UPLOAD-ASSETS.txt 覆盖全部扁平上传资产。
     6. Source.zip 不含本地/构建/历史归档内容，且与 git archive HEAD 的共有文件子集（排除 docs/archive）清单与哈希一致；预登记发布提交的 version.json 字节一致。
     7. 仓库工作区干净、version.json.released 已登记当前版本。
     8. Setup 与 Portable 内主程序的 ProductVersion 提交号等于 git HEAD。
@@ -197,14 +197,16 @@ $sourceZip = Join-Path $publish "ModbusTool-v$Version-Source.zip"
 $manifestPath = Join-Path $publish "update-manifest.json"
 $hashPath = Join-Path $publish "SHA256SUMS.txt"
 $releaseCopyPath = Join-Path $publish "RELEASE-COPY.txt"
+$uploadAssetsPath = Join-Path $publish "UPLOAD-ASSETS.txt"
 Assert-True (Test-Path -LiteralPath $sourceZip) "缺少源码包：ModbusTool-v$Version-Source.zip"
 Assert-True (Test-Path -LiteralPath $manifestPath) "缺少更新清单：update-manifest.json"
 Assert-True (Test-Path -LiteralPath $hashPath) "缺少校验文件：SHA256SUMS.txt"
 Assert-True (Test-Path -LiteralPath $releaseCopyPath) "缺少 Release 文案：RELEASE-COPY.txt"
+Assert-True (Test-Path -LiteralPath $uploadAssetsPath) "缺少内部上传清单：UPLOAD-ASSETS.txt"
 
 # 2. 版本一致性：禁止历史产物与临时文件混入
 $allowedRootFiles = @(
-    "SHA256SUMS.txt", "RELEASE-COPY.txt", "update-manifest.json", "ModbusTool-v$Version-Source.zip"
+    "SHA256SUMS.txt", "RELEASE-COPY.txt", "UPLOAD-ASSETS.txt", "update-manifest.json", "ModbusTool-v$Version-Source.zip"
 )
 Get-ChildItem -LiteralPath $publish -File | ForEach-Object {
     Assert-True ($allowedRootFiles -contains $_.Name) "发布根目录存在非预期文件：$($_.Name)"
@@ -221,10 +223,10 @@ Get-ChildItem -LiteralPath $publish -Directory | ForEach-Object {
     Assert-True (@("Setup", "Portable") -contains $_.Name) "发布根目录存在非预期目录：$($_.Name)"
 }
 
-# 3. SHA256SUMS.txt：重算哈希并核对清单完整性
+# 3. SHA256SUMS.txt：扁平文件名（与 GitHub Release 资产一致），重算哈希并核对清单完整性
 $actualArtifacts = @()
-$actualArtifacts += @(Get-ChildItem -LiteralPath (Join-Path $publish "Setup") -File -ErrorAction SilentlyContinue | ForEach-Object { Get-RelativePath $_.FullName })
-$actualArtifacts += @(Get-ChildItem -LiteralPath (Join-Path $publish "Portable") -File -ErrorAction SilentlyContinue | ForEach-Object { Get-RelativePath $_.FullName })
+$actualArtifacts += @(Get-ChildItem -LiteralPath (Join-Path $publish "Setup") -File -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+$actualArtifacts += @(Get-ChildItem -LiteralPath (Join-Path $publish "Portable") -File -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
 if (Test-Path -LiteralPath $sourceZip) { $actualArtifacts += "ModbusTool-v$Version-Source.zip" }
 if (Test-Path -LiteralPath $manifestPath) { $actualArtifacts += "update-manifest.json" }
 
@@ -237,23 +239,31 @@ if (Test-Path -LiteralPath $hashPath) {
             continue
         }
         $expectedHash = $Matches[1].ToLowerInvariant()
-        $relative = $Matches[2].Trim().Replace('\', '/')
-        $listed[$relative] = $expectedHash
-        $filePath = Join-Path $publish ($relative.Replace('/', '\'))
-        if (-not (Test-Path -LiteralPath $filePath)) {
-            Add-Failure "SHA256SUMS.txt 列出的文件不存在：$relative"
+        $fileName = $Matches[2].Trim()
+        Assert-True ($fileName -notmatch '[\\/]') "SHA256SUMS.txt 文件名不得含目录分隔符（GitHub Release 资产为扁平文件名）：$fileName"
+        if ($fileName -match '[\\/]') { continue }
+        if ($listed.ContainsKey($fileName)) {
+            Add-Failure "SHA256SUMS.txt 重复登记文件：$fileName"
             continue
         }
-        $actualHash = Get-Sha256 $filePath
-        Assert-True ($actualHash -eq $expectedHash) "SHA256 不一致：$relative（清单 $expectedHash，实际 $actualHash）"
+        $listed[$fileName] = $expectedHash
+        $matchedFiles = @(@(Get-ChildItem -LiteralPath $publish -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq $fileName }))
+        if ($matchedFiles.Count -eq 0) {
+            Add-Failure "SHA256SUMS.txt 列出的文件不存在：$fileName"
+            continue
+        }
+        Assert-True ($matchedFiles.Count -eq 1) "SHA256SUMS.txt 文件名在发布目录中不唯一（匹配 $($matchedFiles.Count) 个）：$fileName"
+        if ($matchedFiles.Count -ne 1) { continue }
+        $actualHash = Get-Sha256 $matchedFiles[0].FullName
+        Assert-True ($actualHash -eq $expectedHash) "SHA256 不一致：$fileName（清单 $expectedHash，实际 $actualHash）"
     }
 }
 
-foreach ($relative in ($actualArtifacts | Sort-Object -Unique)) {
-    Assert-True ($listed.ContainsKey($relative)) "SHA256SUMS.txt 未登记产物：$relative"
+foreach ($fileName in ($actualArtifacts | Sort-Object -Unique)) {
+    Assert-True ($listed.ContainsKey($fileName)) "SHA256SUMS.txt 未登记产物：$fileName"
 }
-foreach ($relative in ($listed.Keys | Sort-Object)) {
-    Assert-True ($actualArtifacts -contains $relative) "SHA256SUMS.txt 登记了不存在的交付物：$relative"
+foreach ($fileName in ($listed.Keys | Sort-Object)) {
+    Assert-True ($actualArtifacts -contains $fileName) "SHA256SUMS.txt 登记了不存在的交付物：$fileName"
 }
 
 # 4. update-manifest.json：版本、通道、URL、哈希与大小
@@ -311,12 +321,25 @@ if (Test-Path -LiteralPath $releaseCopyPath) {
         }
     }
     Assert-True ($releaseText.Contains("SHA256SUMS.txt")) "RELEASE-COPY.txt 未提示校验文件 SHA256SUMS.txt"
-    foreach ($relative in $actualArtifacts) {
-        Assert-True ($releaseText.Contains($relative)) "RELEASE-COPY.txt 上传资产清单缺少：$relative"
-    }
-    Assert-True ($releaseText.Contains("RELEASE-COPY.txt 仅为 Release Notes 草稿")) "RELEASE-COPY.txt 缺少“不作为下载资产上传”说明"
+    Assert-True (-not $releaseText.Contains("上传资产清单")) "RELEASE-COPY.txt 为公开 Release Notes，不得包含内部「上传资产清单」段落"
+    Assert-True ($releaseText.Contains("扁平文件名")) "RELEASE-COPY.txt 缺少 GitHub Release 扁平文件名说明"
+    Assert-True (-not $releaseText.Contains("Setup/ModbusTool")) "RELEASE-COPY.txt 不得使用 Setup/ 目录前缀引用附件"
+    Assert-True (-not $releaseText.Contains("Portable/ModbusTool")) "RELEASE-COPY.txt 不得使用 Portable/ 目录前缀引用附件"
     foreach ($match in [regex]::Matches($releaseText, 'ModbusTool-v([0-9][0-9A-Za-z.\-]*?)-(Setup|Portable|Source)')) {
         Assert-True ($match.Groups[1].Value -eq $Version) "RELEASE-COPY.txt 含有非当前版本文本：$($match.Value)"
+    }
+}
+
+# 5.1 UPLOAD-ASSETS.txt：内部上传清单覆盖全部扁平产物 + SHA256SUMS.txt
+if (Test-Path -LiteralPath $uploadAssetsPath) {
+    $uploadLines = @(Get-Content -LiteralPath $uploadAssetsPath -Encoding UTF8 | Where-Object { -not [string]::IsNullOrWhiteSpace($_) -and -not $_.TrimStart().StartsWith('#') } | ForEach-Object { $_.Trim() })
+    foreach ($fileName in ($actualArtifacts | Sort-Object -Unique)) {
+        Assert-True ($uploadLines -contains $fileName) "UPLOAD-ASSETS.txt 缺少上传资产：$fileName"
+    }
+    Assert-True ($uploadLines -contains "SHA256SUMS.txt") "UPLOAD-ASSETS.txt 缺少上传资产：SHA256SUMS.txt"
+    foreach ($line in $uploadLines) {
+        Assert-True ($line -notmatch '[\\/]') "UPLOAD-ASSETS.txt 不得包含目录前缀：$line"
+        Assert-True ($line -ne "RELEASE-COPY.txt" -and $line -ne "UPLOAD-ASSETS.txt") "UPLOAD-ASSETS.txt 不得包含内部文件：$line"
     }
 }
 

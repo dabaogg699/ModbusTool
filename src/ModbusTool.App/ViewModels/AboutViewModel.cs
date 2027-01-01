@@ -10,7 +10,7 @@ namespace ModbusTool.App.ViewModels;
 
 /// <summary>
 /// 【关于】页面数据源：自动读取入口程序集版本与构建时间，展示固定的作者、功能简介与自研依赖说明。
-/// G11 起界面不再读取 about.json；该文件仅保留在发布目录供本地自行维护，缺失不会影响关于页。
+/// G11 起界面不再读取 about.json；该文件已废弃且不随发布包分发，关于页信息全部来自本类代码常量。
 /// </summary>
 public sealed class AboutViewModel
 {

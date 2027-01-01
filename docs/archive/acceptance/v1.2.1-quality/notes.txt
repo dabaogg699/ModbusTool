@@ -102,3 +102,9 @@ v1.2.1 全面功能测试与质量验证 — 原始观测记录（2026-12-27）
 - P2-2：从站语义非法启动中文模态提示；SlaveConfigurationManager.LastLoadValidationFailed + SaveAsync 守卫阻止覆盖原文件；新增保存被阻止且原文件字节不变测试。
 - P3：Setup 增加 VersionInfoVersion（FileVersion）；UpdateService ARM64 映射 win-x64/win-x64-net6 并移除 x86 分支（新增测试）；publish.ps1 移除 -Register/-NoRegister 与暂存预写分支，未预登记拒绝构建，Source.zip 严格等于 git archive HEAD（排除 docs/archive 的共有子集）；README/build.md/PrepareAsync XML 注明仅检查提醒、PrepareAsync/Updater 预留未接线、客户端通道与手动下载资产。
 - 首次成功推送 c0fb5b5 后 CI（windows-latest）已全绿：pwsh/PS5.1 解析、版本校验、构建、测试、归档全部 success。
+
+八、第四轮独立评审整改（P2-A/P3，2027-01-01）
+- P2-A：SHA256SUMS.txt 改为扁平文件名（$item.Name），与 GitHub Release 扁平附件一致，用户同目录 sha256sum -c 可直接校验；verify-release.ps1 硬断言 SUMS 行不含 / 或 \、按文件名递归唯一匹配；test-verify-release.ps1 新增“首行加 Setup/ 前缀必须失败”变异（8 项注入，基线+变异共 9 项结果）。
+- P3：RELEASE-COPY.txt 改对外公开稿（含扁平命名说明、校验命令、已知限制），内部上传清单独立为 UPLOAD-ASSETS.txt（均不上传）；CHANGELOG Source.zip 措辞统一为“与 git archive HEAD 的共有文件子集逐文件一致（排除 docs/archive）”；停止分发废弃 about.json；CHANGELOG 1.2.1 标题与 version.json released 日期更新为实际发布日 2027-01-01。
+- SOP：补充 U3/U4 临时高版本清单实测方法、prerelease 跳转 latest 说明、Win7 SP1 冒烟口径、prerelease 失败撤回预登记规则、-InstallerOnly 例外。
+- 未纳入（排 v1.2.2/v1.3.0）：manifest kind/urls 建模、便携版数据根目录切换、从站保存恢复出口、多会话保存闸门、变异测试入 CI/Actions SHA 固定/tag 触发。

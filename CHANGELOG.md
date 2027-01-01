@@ -8,7 +8,7 @@
 
 发布前必须存在与 `version.json` 中 `current` 对应的 `## [x.y.z]` 小节，否则 `scripts/publish.ps1` 会中止。
 
-## [1.2.1] - 2026-12-27
+## [1.2.1] - 2027-01-01
 
 作者：工控菜鸡刘
 
@@ -23,8 +23,8 @@
 - 更新下载校验由 MD5 改为 SHA256（64 位十六进制）；检查/下载失败统一追加“可能原因 + 建议动作”（断网、证书校验失败、HTTP 404/403/5xx、超时）；下载、校验或解压失败会清理本次临时目录，避免 `%TEMP%\ModbusTool\updates` 残留。
 - 统一配置损坏安全加载管线（`SafeConfigLoader`）：`slave-config.json`、`last.mbwork`、`update-settings.json`、`data.bin` 损坏时统一备份到 `%APPDATA%\ModbusTool\backups\<文件名>.corrupt-<本地时间戳>`、写 Warning 日志并回退默认值，有效配置随即原子写回，避免损坏文件被覆盖或每次启动重复报错。
 - 语义校验失败与物理损坏分离：新增 `ConfigValidationException`（端口越界、字节序无效、站号 0 等合法 JSON 但字段非法）；`SafeConfigLoader` 不将其视为损坏，主站/从站启动保留原文件、不备份、不自动覆盖，并给出中文提示引导修正；主站本次退出不覆盖原 `last.mbwork`。
-- 新增 `scripts/verify-release.ps1` 发布产物一键校验：重算全部产物哈希并比对 `SHA256SUMS.txt`、`update-manifest.json`、`RELEASE-COPY.txt` 与 `Source.zip` 内容（禁止 `.workbuddy`/`.box-agent`/`publish`/`bin`/`obj` 等混入）；文件保存为 UTF-8 with BOM 以兼容 Windows PowerShell 5.1；新增工作区干净、`version.json.released` 预登记、Setup/Portable 内主程序 `ProductVersion=<版本>+<HEAD>`、Source.zip 与 `git archive HEAD` 一致、上传资产集合一致检查；新增 `scripts/test-verify-release.ps1` 变异测试（篡改哈希/删除产物/改清单版本/去通道/注入禁止文件/改源码内容/根目录多余文件均须失败）。
-- 发布脚本两阶段化：不修改 `version.json`（移除 `-Register`/`-NoRegister` 与暂存副本预写分支），要求当前版本已在 `version.json.released` 预登记，否则默认拒绝构建；默认仅生成 `.zip`（`-SevenZip` 可选），工作区不干净默认中止，Source.zip 严格由 `git archive HEAD` 生成（排除 `docs/archive`，与 HEAD 共有文件子集一致），`RELEASE-COPY.txt` 增加与 `SHA256SUMS.txt` 一致的“上传资产清单”；安装包 `VersionInfoProductTextVersion` 内嵌提交号并补充 `VersionInfoVersion`（FileVersion）。
+- 新增 `scripts/verify-release.ps1` 发布产物一键校验：重算全部产物哈希并比对 `SHA256SUMS.txt`、`update-manifest.json`、`RELEASE-COPY.txt` 与 `Source.zip` 内容（禁止 `.workbuddy`/`.box-agent`/`publish`/`bin`/`obj` 等混入）；文件保存为 UTF-8 with BOM 以兼容 Windows PowerShell 5.1；新增工作区干净、`version.json.released` 预登记、Setup/Portable 内主程序 `ProductVersion=<版本>+<HEAD>`、`SHA256SUMS.txt` 扁平文件名（禁止目录分隔符且在发布目录唯一匹配）、上传资产集合一致检查；Source.zip 与 `git archive HEAD` 的共有文件子集逐文件一致（排除 `docs/archive`）；新增 `scripts/test-verify-release.ps1` 变异测试（篡改哈希、SUMS 路径加 `Setup/` 前缀、删除产物、改清单版本、去通道、注入禁止文件、改源码内容、根目录多余文件均须失败）。
+- 发布脚本两阶段化：不修改 `version.json`（移除 `-Register`/`-NoRegister` 与暂存副本预写分支），要求当前版本已在 `version.json.released` 预登记，否则默认拒绝构建；默认仅生成 `.zip`（`-SevenZip` 可选），工作区不干净默认中止，Source.zip 严格由 `git archive HEAD` 生成（排除 `docs/archive`，与 HEAD 共有文件子集逐文件一致）；`SHA256SUMS.txt` 使用与 GitHub Release 附件一致的扁平文件名，`RELEASE-COPY.txt` 为对外 Release Notes 公开稿，内部上传清单独立为 `UPLOAD-ASSETS.txt`（两者均不作为 Release 资产上传）；安装包 `VersionInfoProductTextVersion` 内嵌提交号并补充 `VersionInfoVersion`（FileVersion）。
 - 安装器双变体互斥：net6/net8 共用程序目录，安装前检测另一变体已安装则中文提示先卸载并中止（静默模式写日志中止）；卸载前改为先优雅关闭安装目录下实例、等待 5 秒超时再强杀（Q-20）。
 - 发布脚本显式传入 `-p:SourceRevisionId=<git HEAD>`，确保增量构建后安装版 `ProductVersion` 内嵌提交号仍与当前提交一致；CI 增加 pwsh 7 与 Windows PowerShell 5.1 双脚本解析、BOM 检查、`version.ps1 validate` 与测试结果归档。
 
@@ -39,6 +39,7 @@
 - 更新清单预发布版本显式拦截（Q-05）：`UpdateManifest` 对 `1.3.0-beta.1` 等预发布版本给出明确中文错误，`publish.ps1` 生成清单前同步阻断；移除无效的版本下界判断。
 - 写入值有限数校验（Q-13）：工程值写入与 CSV 倍率/偏移量拒绝 NaN/Infinity，Float 溢出给出中文提示；`data.bin` 损坏备份改用本地时间戳并将重建警告写入日志（Q-07）；更新设置损坏时备份、记录日志并原子写回默认值（Q-08）。
 - 快速上手（Q-19/F2）：README 第 4 步内联趋势曲线前置操作（先在点位定义勾选“曲线”列并停止轮询），补充 `backups` 目录说明。
+- 发布包清理：不再生成界面已不读取的废弃 `about.json` 模板（About 页面署名、版权与说明完全来自代码常量）；用户手册同步移除该文件说明。
 
 ### 测试
 

@@ -116,16 +116,19 @@ powershell -ExecutionPolicy Bypass -File scripts\publish.ps1 -Symbols
 ```text
 Setup/ModbusTool-v<版本>-Setup-net8.exe              # 安装版，仅框架依赖
 Setup/ModbusTool-v<版本>-Setup-net6.exe
-Portable/ModbusTool-v<版本>-Portable-net8-fd.7z      # 免安装框架依赖（另有同名 .zip）
-Portable/ModbusTool-v<版本>-Portable-net8-sc.7z      # 免安装自包含（另有同名 .zip）
-Portable/ModbusTool-v<版本>-Portable-net6-fd.7z
-Portable/ModbusTool-v<版本>-Portable-net6-sc.7z
+Portable/ModbusTool-v<版本>-Portable-net8-fd.zip     # 免安装框架依赖（默认仅 .zip，-SevenZip 时另有同名 .7z）
+Portable/ModbusTool-v<版本>-Portable-net8-sc.zip     # 免安装自包含
+Portable/ModbusTool-v<版本>-Portable-net6-fd.zip
+Portable/ModbusTool-v<版本>-Portable-net6-sc.zip
 ModbusTool-v<版本>-Source.zip                        # 源码包
 ModbusTool-v<版本>-symbols.zip                       # 符号包（仅 -Symbols 时生成）
-SHA256SUMS.txt                                       # 相对路径哈希，含 Setup/Portable 分层
-RELEASE-COPY.txt                                     # Release 页展示文案，可直接复制
+SHA256SUMS.txt                                       # 扁平文件名哈希（与 GitHub Release 附件一致，可直接 sha256sum -c）
+RELEASE-COPY.txt                                     # 对外 Release Notes 公开稿（不上传）
+UPLOAD-ASSETS.txt                                    # 内部上传资产清单（不上传）
 update-manifest.json                                 # 更新清单（G14）：版本、SHA256 与 Release 资产地址
 ```
+
+> GitHub Release 附件为扁平文件名，无 `Setup/`、`Portable/` 前缀目录；前缀仅表示本地 `publish/` 分类。`SHA256SUMS.txt` 每行只写纯文件名，`verify-release.ps1` 会硬断言文件名不含 `/` 或 `\` 并在发布目录递归唯一匹配。
 
 更新清单由 `publish.ps1` 按实际产物生成，`packages` 提供 `win-x64`（优先 Setup-net8，缺失时回退 Portable-net8-fd.zip）、`win-x64-net6`（优先 Setup-net6，缺失时回退 Portable-net6-fd.zip）以及自包含通道；资产地址按 GitHub Release 标签 `v<版本>` 约定生成，发布时需将 `update-manifest.json` 一并上传到该 Release，应用内【检查更新】从 `releases/latest/download/update-manifest.json` 读取。
 
@@ -134,7 +137,7 @@ update-manifest.json                                 # 更新清单（G14）：�
 - **手动下载资产**：`win-x64-net8-selfcontained`、`win-x64-net6-selfcontained` 等 sc 键当前客户端不会请求，仅用于清单登记/人工下载；`-fd` 包只有在生成清单时对应 Setup 缺失才会写入上述客户端通道。
 - **更新形态**：当前应用内【检查更新】仅检查版本并打开 GitHub Releases 页面；`UpdateService.PrepareAsync` 的 ZIP 更新包契约（要求 `ModbusTool.exe` + `ModbusTool.Updater.exe`）与现有 Setup/Portable 产物不一致，属于预留未接线能力，启用前须先定义 `kind: setup | portable-zip | update-zip` 等更新包契约。
 
-主从站放在同一程序目录，共享依赖文件；发布包仅携带 `docs/help` 与 `docs/user/manual.md`，不复制开发文档与历史归档。
+主从站放在同一程序目录，共享依赖文件；发布包仅携带 `docs/help` 与 `docs/user/manual.md`，不复制开发文档与历史归档；About 页面信息来自代码常量，不再生成废弃的 `about.json`。
 
 ### 4.3 用户数据目录（G14 起）
 

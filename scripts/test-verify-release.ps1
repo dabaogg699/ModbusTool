@@ -11,7 +11,8 @@
     4. 移除 update-manifest.json 的 win-x64-net6 通道；
     5. 向 Source.zip 注入禁止路径文件；
     6. 修改 Source.zip 内一个已跟踪文件内容；
-    7. 在发布根目录放置非预期文件。
+    7. 在发布根目录放置非预期文件；
+    8. SHA256SUMS.txt 首行路径加 Setup/ 目录前缀（模拟旧版与 GitHub 扁平资产不一致）。
     每一项都必须使 verify-release.ps1 返回非零退出码，否则说明该断言是恒真检查。
 
 .PARAMETER PublishDirectory
@@ -140,6 +141,13 @@ try {
     [IO.File]::WriteAllText($sumsPath, $mutatedSums, (New-Object Text.UTF8Encoding($false)))
     $result = Invoke-Verify $work
     Add-Result "篡改 SHA256SUMS.txt 哈希应失败" ($result.ExitCode -ne 0) "exit=$($result.ExitCode)"
+    [IO.File]::WriteAllText($sumsPath, $sumsBackup, (New-Object Text.UTF8Encoding($false)))
+
+    $firstLeafName = Split-Path -Leaf $firstLine.Substring(64).Trim()
+    $prefixedSums = $sumsBackup.Replace($firstLine, ("{0}  Setup/{1}" -f $firstHash, $firstLeafName))
+    [IO.File]::WriteAllText($sumsPath, $prefixedSums, (New-Object Text.UTF8Encoding($false)))
+    $result = Invoke-Verify $work
+    Add-Result "SHA256SUMS.txt 路径带 Setup/ 前缀应失败" ($result.ExitCode -ne 0) "exit=$($result.ExitCode)"
     [IO.File]::WriteAllText($sumsPath, $sumsBackup, (New-Object Text.UTF8Encoding($false)))
 
     $portableZip = Get-ChildItem -Path (Join-Path $work "Portable") -Filter "*Portable-net8-fd.zip" -File | Select-Object -First 1

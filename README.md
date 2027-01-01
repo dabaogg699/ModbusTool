@@ -57,9 +57,12 @@ Portable/ModbusTool-v<版本>-Portable-net6-fd.zip # 同上，net6 版本对应 
 Portable/ModbusTool-v<版本>-Portable-net6-sc.zip
 ModbusTool-v<版本>-Source.zip                    # 源码包
 update-manifest.json                             # 应用内检查更新清单
-SHA256SUMS.txt                                   # 全部上传资产 SHA256
-RELEASE-COPY.txt                                 # Release Notes 草稿（不作为下载资产上传）
+SHA256SUMS.txt                                   # 全部上传资产 SHA256（扁平文件名）
+RELEASE-COPY.txt                                 # 对外 Release Notes 公开稿（不作为下载资产上传）
+UPLOAD-ASSETS.txt                                # 内部上传资产清单（不作为下载资产上传）
 ```
+
+> **注意**：GitHub Release 附件为**扁平文件名**，没有 `Setup/`、`Portable/` 前缀目录；前缀仅表示本地 `publish/` 分类。`SHA256SUMS.txt` 同样只写纯文件名，把附件与 `SHA256SUMS.txt` 下载到同一目录后可直接 `sha256sum -c SHA256SUMS.txt` 校验。
 
 > 免安装版默认提供 Windows 原生可解的 `.zip`；发布时可选附加同名 `.7z`（需 7-Zip 解压）。
 
