@@ -244,6 +244,42 @@ public sealed class RollingFileLogServiceTests
         }
     }
 
+    [Fact]
+    public async Task TryFlushWritesCriticalEntryBeforeDispose()
+    {
+        // §2.1：崩溃兜底路径写入后立即同步 Flush，进程终止前日志必须已落盘。
+        string directory = CreateTemporaryDirectory();
+        try
+        {
+            DateTimeOffset timestamp = DateTimeOffset.Now;
+            await using (RollingFileLogService service = new(directory))
+            {
+                service.Write(
+                    ToolLogLevel.Error,
+                    "系统",
+                    "应用程序域未处理异常",
+                    new InvalidOperationException("崩溃原因测试"),
+                    timestamp);
+
+                Assert.True(service.TryFlush(TimeSpan.FromSeconds(2)));
+
+                string path = Path.Combine(directory, $"ModbusTool-{timestamp:yyyy-MM-dd}.log");
+                Assert.True(File.Exists(path));
+                using (FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                using (StreamReader reader = new(stream))
+                {
+                    string content = await reader.ReadToEndAsync();
+                    Assert.Contains("应用程序域未处理异常", content);
+                    Assert.Contains("崩溃原因测试", content);
+                }
+            }
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
     private static string CreateTemporaryDirectory()
     {
         string path = Path.Combine(Path.GetTempPath(), $"modbus-log-{Guid.NewGuid():N}");

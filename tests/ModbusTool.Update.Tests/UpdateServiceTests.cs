@@ -24,6 +24,15 @@ public sealed class UpdateServiceTests
     }
 
     [Fact]
+    public void NewerSettingsSchemaGivesActionableUpgradeMessage()
+    {
+        UpdateSettings settings = new() { SchemaVersion = 2 };
+        InvalidDataException exception = Assert.Throws<InvalidDataException>(() => settings.Validate());
+        Assert.Contains("更新版本", exception.Message);
+        Assert.Contains("升级", exception.Message);
+    }
+
+    [Fact]
     public void ManifestRejectsPrereleaseVersionWithClearMessage()
     {
         // Q-05：客户端清单解析仅支持 x.y.z 数字版本，预发布版本须给出明确提示。

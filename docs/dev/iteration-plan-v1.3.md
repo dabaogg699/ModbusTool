@@ -31,9 +31,9 @@
 ## 2. 核心功能规划（按批次）
 
 ### 阶段 A+B：收口 + 热修（v1.2.1 → v1.2.2，2026-12-28 ～ 2027-01-10）
-- **v1.2.1 收口**：两阶段发布提交（预登记 released + CHANGELOG 日期）→ 推送 → CI 绿 → 干净提交上 `publish.ps1 -Installer`（默认仅 zip）→ `verify-release.ps1` + `test-verify-release.ps1` → 上传 prerelease（按 `RELEASE-COPY.txt` 上传资产清单）→ 实测 net8 与 net6 两套 U3/U4 与安装/卸载/双变体互斥 → 转 latest 并打 tag → 合并 1.1.10/1.2.0/1.2.1 累积 Release Notes。
-- **v1.2.2 热修**：Q-21 崩溃兜底、Q-24 `data.bin` 带校验滚动备份、Q-06 从站错误引导、Q-25 时间收口、Q-09～Q-16 低项；多实例 Mutex、`backups/` 轮转、CSV GBK 兼容与公式注入防护、日志丢弃计数出口、App 层纯函数抽取测试；USB-485 排查清单进帮助；`qa-smoke.ps1` 与浸泡脚本落地并跑完 W7 2h；G12 T1/T2/T6 复验；Win10/高 DPI（125%/150%）实机截图归档。
-- 验收：368+ 新增测试全绿；双目标 0 警告 0 错误；U1–U8 全 PASS（含 prerelease 实测）；安装/卸载/升级干净且双变体互斥；W7 2h 无单调增长；`verify-release.ps1` 0 失败且变异测试全拦截；CI 绿。
+- **v1.2.1 收口（已完成，待人工上传 Release）**：发布提交 `23af0eb` 已推送且 GitHub Actions CI 全绿；干净提交重打、`verify-release.ps1`（2600 项 0 失败，pwsh 7 + PS 5.1）与变异测试 9/9 完成。剩余人工步骤：创建 `v1.2.1` prerelease 上传 `UPLOAD-ASSETS.txt` 的 9 个扁平资产（不上传 `RELEASE-COPY.txt`/`UPLOAD-ASSETS.txt`）→ 用临时高版本清单实测 net8/net6 U3/U4 → 转 latest 并打 tag `v1.2.1` 指向 `23af0eb`。
+- **v1.2.2 热修（进行中）**：长期稳定版四项稳定债已落地（§2.1 崩溃日志 `TryFlush` 同步落盘、§2.2 主/从站独立单实例 Mutex + 激活窗口、§2.3 `backups/` 20 个/90 天轮转与关于页占用、§2.4 schemaVersion 兼容承诺与更高版本只读兜底）；其余项（Q-24 `data.bin` 带校验滚动备份、Q-06 从站错误引导、CSV GBK 兼容与公式注入防护、日志丢弃计数、USB-485 排查清单、`qa-smoke.ps1`/浸泡脚本、Win10 高 DPI 截图）排后续补丁。
+- 验收：双目标 0 警告 0 错误、388 项测试全绿（每目标 194）；U1–U8 与 prerelease 实测待发布执行；Win7 2h 浸泡仍为已知缺口，需在 Release Notes 明示。
 
 ### 阶段 C1：v1.3.0 多会话收口 + 安全前置
 - 多会话四件套：克隆工作区时重映射 `PointId` 与 `TrendSeriesStyles`（Q-11）；主题选择持久化；全会话布局/列宽保存；串口租约加锁与跨会话冲突提示。
@@ -135,5 +135,5 @@
 | 1 | 修发布前硬伤：verify BOM、net6 更新通道、安装器双变体互斥 | **已完成**：verify PS5.1/PS7 解析通过；net6 选 `win-*-net6` 并补测试；安装器阻断双变体覆盖并实测 |
 | 2 | 修异常分类：`ConfigValidationException` 保留原文件 | **已完成**：主/从站启动保留原文件、不备份、中文提示；Port=70000/ByteOrder=99/站号 0 测试通过 |
 | 3 | 理顺发布顺序与产物一致性 + verify 变异测试 | **已完成**：两阶段发布（未预登记拒绝构建，已移除 `-Register`/`-NoRegister`）、默认 ZIP、Source.zip 与 HEAD 共有子集逐文件一致、SUMS 扁平文件名与 GitHub 附件兼容、RELEASE-COPY 公开稿与 UPLOAD-ASSETS 内部清单拆分、8 项变异注入（9 项结果）、停止分发废弃 about.json、日期统一 2027-01-01 |
-| 4 | push → CI 绿 → prerelease → net8/net6 实测 U3/U4 + 安装卸载 | **部分完成**：本地发布提交、重打、校验（2565+/0 失败）、8 项变异（9/9）、安装/卸载与互斥实测已完成；main 已推送且 CI 绿；待人工上传 prerelease 9 个扁平资产并按 §4 实测 U3/U4（临时高版本清单）、Win7 冒烟与打 tag |
-| 5 | 签名按 ECDSA P-256 出实现细则，v1.2.2 收 Q-21/Q-24/Q-06 + 脚本 | **部分完成**：签名设计已改为 ECDSA P-256 并补 6 细节；v1.2.2 热修与脚本排入下一批次 |
+| 4 | push → CI 绿 → prerelease → net8/net6 实测 U3/U4 + 安装卸载 | **部分完成**：`23af0eb` 已推送且 CI 全绿；重打、verify（2600/0）、变异（9/9）、安装/卸载与互斥实测已完成；待人工上传 prerelease 9 个扁平资产并按 §4 实测 U3/U4（临时高版本清单）、Win7 冒烟与打 tag `v1.2.1` |
+| 5 | 长期稳定版四项稳定债（§2.1–§2.4）在 v1.2.2 补齐 | **已完成（待发版）**：`feat/v1.2.2-stability` 分支已实现崩溃日志同步落盘、单实例 Mutex、`backups/` 轮转、schemaVersion 只读兜底；双目标构建 0 警告 0 错误，388 项测试通过；其余 v1.2.2 增强项（data.bin 校验滚动、CSV GBK、浸泡脚本等）排后续补丁 |

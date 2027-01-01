@@ -84,14 +84,45 @@ public sealed class SlaveConfigurationTests
     }
 
     [Fact]
-    public async Task UnsupportedNewSchemaIsRejected()
+    public async Task NewerSchemaLoadsReadOnlyAndRefusesSave()
     {
+        // §2.4：更高 schemaVersion 的配置由更新版本创建，以只读模式打开且绝不覆盖原文件。
         string filePath = Path.Combine(Path.GetTempPath(), $"slave-schema-{Guid.NewGuid():N}.json");
         try
         {
-            await File.WriteAllTextAsync(filePath, "{ \"SchemaVersion\": 2 }");
+            string json = """{"SchemaVersion":2,"Stations":[{"UnitId":1,"DataFilePath":"data.bin"}]}""";
+            await File.WriteAllTextAsync(filePath, json);
+            SlaveConfigurationManager manager = new();
+            await manager.LoadAsync(filePath);
+
+            Assert.True(manager.IsReadOnly);
+            Assert.False(manager.LastLoadValidationFailed);
+            Assert.Equal(2, manager.Current.SchemaVersion);
+
+            ConfigValidationException exception = await Assert.ThrowsAsync<ConfigValidationException>(
+                async () => await manager.SaveAsync(filePath));
+            Assert.Contains("只读模式", exception.Message);
+            Assert.Contains("升级", exception.Message);
+            Assert.Equal(json, await File.ReadAllTextAsync(filePath));
+        }
+        finally
+        {
+            if (File.Exists(filePath)) File.Delete(filePath);
+        }
+    }
+
+    [Fact]
+    public async Task LowerSchemaIsRejectedAsSemanticValidationFailure()
+    {
+        string filePath = Path.Combine(Path.GetTempPath(), $"slave-schema-low-{Guid.NewGuid():N}.json");
+        try
+        {
+            string json = """{"SchemaVersion":0,"Stations":[{"UnitId":1,"DataFilePath":"data.bin"}]}""";
+            await File.WriteAllTextAsync(filePath, json);
             SlaveConfigurationManager manager = new();
             await Assert.ThrowsAsync<ConfigValidationException>(async () => await manager.LoadAsync(filePath));
+            Assert.True(manager.LastLoadValidationFailed);
+            Assert.False(manager.IsReadOnly);
         }
         finally
         {

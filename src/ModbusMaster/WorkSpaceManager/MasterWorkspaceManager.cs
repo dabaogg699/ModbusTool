@@ -38,6 +38,9 @@ public sealed class MasterWorkspaceManager
 
     public string? FilePath { get; private set; }
 
+    /// <summary>以只读模式打开（文件由更新版本创建，schemaVersion 高于当前支持）：可查看，禁止保存/覆盖。</summary>
+    public bool IsReadOnly { get; private set; }
+
     public LegacyMasterConfiguration? ImportedLegacyConfiguration { get; private set; }
 
     public IReadOnlyList<MasterWorkspace> ImportedWorkspaces => ImportedLegacyConfiguration?.Workspaces ?? [];
@@ -64,6 +67,7 @@ public sealed class MasterWorkspaceManager
     {
         Current = new MasterWorkspace { Name = name };
         FilePath = null;
+        IsReadOnly = false;
         ImportedLegacyConfiguration = null;
         IsDirty = true;
         WorkspaceChanged?.Invoke(this, EventArgs.Empty);
@@ -71,6 +75,11 @@ public sealed class MasterWorkspaceManager
 
     public void MarkDirty()
     {
+        if (IsReadOnly)
+        {
+            return;
+        }
+
         IsDirty = true;
         WorkspaceChanged?.Invoke(this, EventArgs.Empty);
     }
@@ -88,6 +97,7 @@ public sealed class MasterWorkspaceManager
             MasterWorkspace current = legacy.Workspaces[0];
             Validate(current);
             Current = current;
+            IsReadOnly = false;
             ImportedLegacyConfiguration = legacy;
             FilePath = null;
             IsDirty = true;
@@ -96,8 +106,10 @@ public sealed class MasterWorkspaceManager
         {
             MasterWorkspace workspace = document.RootElement.Deserialize<MasterWorkspace>(SerializerOptions)
                 ?? throw new InvalidDataException("工作区文件为空。");
-            Validate(workspace);
+            bool readOnly = SchemaVersionSupport.IsNewer(workspace.SchemaVersion);
+            Validate(workspace, allowNewerSchema: readOnly);
             Current = workspace;
+            IsReadOnly = readOnly;
             ImportedLegacyConfiguration = null;
             FilePath = Path.GetFullPath(filePath);
             IsDirty = false;
@@ -147,6 +159,7 @@ public sealed class MasterWorkspaceManager
         ArgumentNullException.ThrowIfNull(workspace);
         Validate(workspace);
         Current = workspace;
+        IsReadOnly = false;
         FilePath = null;
         ImportedLegacyConfiguration = null;
         IsDirty = markDirty;
@@ -159,6 +172,7 @@ public sealed class MasterWorkspaceManager
     {
         string? targetPath = filePath ?? FilePath;
         ArgumentGuard.ThrowIfNullOrWhiteSpace(targetPath);
+        ThrowIfReadOnly();
         Validate(Current);
         string fullPath = Path.GetFullPath(targetPath);
         await WriteWorkspaceAsync(fullPath, cancellationToken).ConfigureAwait(false);
@@ -170,8 +184,20 @@ public sealed class MasterWorkspaceManager
     public async ValueTask WriteSnapshotAsync(string filePath, CancellationToken cancellationToken = default)
     {
         ArgumentGuard.ThrowIfNullOrWhiteSpace(filePath);
+        ThrowIfReadOnly();
         Validate(Current);
         await WriteWorkspaceAsync(Path.GetFullPath(filePath), cancellationToken).ConfigureAwait(false);
+    }
+
+    private void ThrowIfReadOnly()
+    {
+        if (!IsReadOnly)
+        {
+            return;
+        }
+
+        throw new ConfigValidationException(
+            $"当前工作区以只读模式打开（该工作区由更新版本创建，schemaVersion={Current.SchemaVersion}，当前仅支持 {SchemaVersionSupport.CurrentVersion}）；不能保存或覆盖原文件，请升级 ModbusTool 到更新版本后再保存。");
     }
 
     private async ValueTask WriteWorkspaceAsync(string fullPath, CancellationToken cancellationToken)
@@ -215,7 +241,7 @@ public sealed class MasterWorkspaceManager
     public IReadOnlyList<PollSchedule> BuildPollSchedules()
     {
         MasterWorkspace workspace = Current;
-        Validate(workspace);
+        Validate(workspace, allowNewerSchema: IsReadOnly);
         List<PollSchedule> schedules = [];
         foreach (MasterDevice device in workspace.Devices.Where(device => device.Enabled))
         {
@@ -237,13 +263,10 @@ public sealed class MasterWorkspaceManager
         return schedules;
     }
 
-    private static void Validate(MasterWorkspace workspace)
+    private static void Validate(MasterWorkspace workspace, bool allowNewerSchema = false)
     {
         ArgumentNullException.ThrowIfNull(workspace);
-        if (workspace.SchemaVersion != 1)
-        {
-            throw new ConfigValidationException($"不支持的工作区版本 {workspace.SchemaVersion}。");
-        }
+        SchemaVersionSupport.EnsureSupported(workspace.SchemaVersion, "主站工作区", allowNewer: allowNewerSchema);
 
         ValidateConnection(workspace.Connection);
 

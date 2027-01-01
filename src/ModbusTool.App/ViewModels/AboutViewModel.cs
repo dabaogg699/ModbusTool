@@ -5,6 +5,8 @@ using System.IO;
 using System.Reflection;
 using System.Windows;
 using System.Windows.Input;
+using ModbusCore.Common;
+using ModbusTool.App.Services;
 
 namespace ModbusTool.App.ViewModels;
 
@@ -58,6 +60,9 @@ public sealed class AboutViewModel
             "协议帧编解码、RTU/TCP传输、CRC16校验、主站调度与从站服务均为自研实现，未使用NModbus等第三方协议栈。";
         ModbusCoreNote =
             "依赖自研ModbusCore类库，统一处理功能码、异常码、帧解析、CRC校验、数据区模型与传输层，主站与从站共用同一套协议底层，保证行为一致。";
+        BackupUsage usage = BackupRetention.GetUsage(AppDataPathHelper.BackupsFolder);
+        BackupUsageText = $"{usage.FileCount} 个文件 / {FormatBytes(usage.TotalBytes)}（保留最近 {BackupRetention.DefaultMaxFileCount} 个且不超过 {BackupRetention.DefaultMaxAge.TotalDays:0} 天）";
+        BackupFolderPath = AppDataPathHelper.BackupsFolder;
     }
 
     public string ProductName { get; }
@@ -73,6 +78,11 @@ public sealed class AboutViewModel
     public string BuildSdk { get; }
 
     public string FileName { get; }
+
+    /// <summary>损坏配置备份目录当前占用（文件数与字节数），打开关于页时实时读取。</summary>
+    public string BackupUsageText { get; }
+
+    public string BackupFolderPath { get; }
 
     public string Author { get; }
 
@@ -117,6 +127,21 @@ public sealed class AboutViewModel
         {
             MessageBox.Show($"无法打开浏览器，请手动访问：{url}\n{exception.Message}", "打开文档", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
+    }
+
+    private static string FormatBytes(long bytes)
+    {
+        if (bytes < 1024)
+        {
+            return $"{bytes} B";
+        }
+
+        if (bytes < 1024 * 1024)
+        {
+            return $"{bytes / 1024.0:0.0} KB";
+        }
+
+        return $"{bytes / (1024.0 * 1024.0):0.00} MB";
     }
 
     private static string NormalizeVersion(string? informationalVersion, Version? assemblyVersion)

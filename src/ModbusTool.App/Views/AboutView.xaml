@@ -37,6 +37,7 @@
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
                 <TextBlock Text="程序" Foreground="{DynamicResource MutedTextBrush}" Margin="0,3" />
                 <TextBlock Grid.Column="1" Text="{Binding ProductName}" Margin="0,3" />
@@ -52,6 +53,9 @@
                 <TextBlock Grid.Row="2" Grid.Column="3" Text="{Binding BuildTime}" Margin="0,3" FontSize="11" />
                 <TextBlock Grid.Row="3" Text="编译 SDK" Foreground="{DynamicResource MutedTextBrush}" Margin="0,3" />
                 <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding BuildSdk}" Margin="0,3" FontSize="11" />
+                <TextBlock Grid.Row="4" Text="备份占用" Foreground="{DynamicResource MutedTextBrush}" Margin="0,3" />
+                <TextBlock Grid.Row="4" Grid.Column="1" Grid.ColumnSpan="3" Text="{Binding BackupUsageText}"
+                           ToolTip="{Binding BackupFolderPath}" Margin="0,3" FontSize="11" TextTrimming="CharacterEllipsis" />
             </Grid>
         </GroupBox>
 

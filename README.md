@@ -83,11 +83,15 @@ UPLOAD-ASSETS.txt                                # 内部上传资产清单（�
 ├── templates\        # 用户模板（保存的模板）
 ├── workspaces\       # .mbwork 工作区与 last.mbwork（上次工作状态）
 ├── runtime-cache\    # slave-config.json、data.bin 等运行缓存
-├── backups\          # 损坏配置备份（*.corrupt-<本地时间戳>）
+├── backups\          # 损坏配置备份（*.corrupt-<本地时间戳>，最多保留最近 20 个且不超过 90 天）
 └── logs\             # 运行日志与报文落盘
 ```
 
 窗口位置与列宽另存于 `%LOCALAPPDATA%\ModbusTool\{ModbusMaster|ModbusSlave}.window.json`，不属于上述用户数据目录。
+
+- 同一程序（主站或从站各自）同一用户只允许运行一个实例，重复启动会提示并尝试激活已有窗口；主站与从站可以同时运行。
+- `backups\` 在启动时自动清理：保留最近 20 个且不超过 90 天，清理结果写入日志，关于页显示当前备份占用。
+- 工作区/从站配置的 `schemaVersion` 高于当前程序支持版本时，会提示并尽量以只读模式打开，原文件不会被保存或覆盖；详见 [兼容性说明](docs/dev/compatibility.md)。
 
 程序内置出厂默认模板（嵌入 exe 资源，只读）：首次启动自动加载（1 个 TCP 会话、站号 1、保持寄存器 0–9，起始 0、数量 10）；退出时自动把当前工程保存为 `last.mbwork`，下次启动恢复；工作区菜单提供【重置为初始模板】。卸载程序不会删除 `%APPDATA%\ModbusTool`，如需清理请手动删除该目录。v1.1.7 及更早版本写在安装目录下的模板/配置不会自动迁移，可手动复制到上述对应目录。
 
@@ -222,6 +226,9 @@ powershell -ExecutionPolicy Bypass -File scripts\version.ps1 -Command bump -Part
 - 本机环回不覆盖真实串口电气特性、485 干扰、设备私有协议或现场防火墙。
 - 旧版 CSV/配置迁移以兼容已有样例为边界，非标准私有格式需先脱敏并提供样例。
 - 系统字体使用 Windows 已有字体，源码和发布包不分发商业字体或第三方图标素材。
+- 运行时基线固定：.NET 8 已于 2026-11-10 结束支持、.NET 6 已于 2024-11-12 结束支持；`-sc` 自包含包内置并冻结运行时，`-fd` 包依赖用户机器安装的对应运行时。需要新运行时支持请等待后续 net10 LTS 版本。
+- 安装包未做代码签名（SmartScreen 可能提示未知发布者）；升级前请先备份 `%APPDATA%\ModbusTool`。回退旧版需卸载后重装，且需确认工作区/配置 `schemaVersion` 仍为 1。
+- 尚未完成 2 小时连续浸泡验证（现有验收以约 22 分钟环回与自动化测试为基线）。
 
 ## 开源信息
 

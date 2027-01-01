@@ -140,6 +140,29 @@ public sealed class RollingFileLogService : IAsyncDisposable
         await request.Completion!.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// 同步等待队列落盘（带超时，绝不抛出）：供崩溃/未处理异常兜底路径使用，
+    /// 确保进程终止前关键异常日志已写入磁盘。
+    /// </summary>
+    public bool TryFlush(TimeSpan timeout)
+    {
+        if (timeout <= TimeSpan.Zero || Volatile.Read(ref _disposed) != 0)
+        {
+            return false;
+        }
+
+        try
+        {
+            using CancellationTokenSource cancellation = new(timeout);
+            FlushAsync(cancellation.Token).GetAwaiter().GetResult();
+            return true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
     public async ValueTask DisposeAsync()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0)

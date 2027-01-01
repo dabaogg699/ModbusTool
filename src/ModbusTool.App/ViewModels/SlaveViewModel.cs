@@ -363,6 +363,7 @@ public sealed class SlaveViewModel : ObservableObject, IAsyncDisposable
         _initialized = true;
         bool recovered = false;
         bool validationFailed = false;
+        bool readOnly = false;
         string? validationMessage = null;
         string? backupPath = null;
         if (File.Exists(_configurationFilePath))
@@ -395,6 +396,13 @@ public sealed class SlaveViewModel : ObservableObject, IAsyncDisposable
                             $"从站配置加载失败（{path}），{backupText}，已恢复默认配置：{exception.Message}", exception);
                     },
                     backupDirectory: Services.AppDataPathHelper.BackupsFolder).ConfigureAwait(true);
+                readOnly = _configurationManager.IsReadOnly;
+                if (readOnly)
+                {
+                    App.Log.Write(ToolLogLevel.Warning, "从站.配置",
+                        $"从站配置由更新版本创建（schemaVersion={_configurationManager.Current.SchemaVersion}，当前仅支持 {SchemaVersionSupport.CurrentVersion}），已以只读模式打开，原文件未改动且禁止保存。");
+                }
+
                 ApplyConfiguration();
                 _configurationLoaded = true;
                 if (recovered)
@@ -439,6 +447,11 @@ public sealed class SlaveViewModel : ObservableObject, IAsyncDisposable
             warnings.Insert(0, $"从站配置校验失败：{validationMessage}（原文件未改动，已临时使用默认配置并阻止保存，请修正后重启）。");
         }
 
+        if (readOnly)
+        {
+            warnings.Insert(0, $"从站配置由更新版本创建（schemaVersion={_configurationManager.Current.SchemaVersion}，当前仅支持 {SchemaVersionSupport.CurrentVersion}），已以只读模式打开，原文件未改动且禁止保存。请升级 ModbusTool 到更新版本后再编辑保存。");
+        }
+
         StatusMessage = warnings.Count == 0 ? "配置和寄存器持久化数据已加载" : string.Join(" ", warnings);
         if (validationFailed)
         {
@@ -447,6 +460,14 @@ public sealed class SlaveViewModel : ObservableObject, IAsyncDisposable
                 "从站配置无效",
                 System.Windows.MessageBoxButton.OK,
                 System.Windows.MessageBoxImage.Warning);
+        }
+        else if (readOnly)
+        {
+            System.Windows.MessageBox.Show(
+                $"从站配置由更新版本创建（schemaVersion={_configurationManager.Current.SchemaVersion}，当前仅支持 {SchemaVersionSupport.CurrentVersion}）。\n\n已以只读模式打开：可以查看现有配置，但本次不会保存或覆盖原文件。\n请升级 ModbusTool 到更新版本后再编辑保存。",
+                "从站配置为只读模式",
+                System.Windows.MessageBoxButton.OK,
+                System.Windows.MessageBoxImage.Information);
         }
     }
 
@@ -489,6 +510,12 @@ public sealed class SlaveViewModel : ObservableObject, IAsyncDisposable
 
     private async Task SaveConfigurationAsync()
     {
+        if (_configurationManager.IsReadOnly)
+        {
+            throw new ConfigValidationException(
+                $"当前从站配置以只读模式打开（该配置由更新版本创建，schemaVersion={_configurationManager.Current.SchemaVersion}，当前仅支持 {SchemaVersionSupport.CurrentVersion}）；不能保存或覆盖原文件，请升级 ModbusTool 到更新版本后再保存。");
+        }
+
         SlaveConfiguration configuration = _configurationManager.Current;
         configuration.Stations = Stations.Select(station => new SlaveStationConfiguration
         {
@@ -641,7 +668,7 @@ public sealed class SlaveViewModel : ObservableObject, IAsyncDisposable
             await SaveAllAsync().ConfigureAwait(false);
         }
 
-        if (_configurationLoaded)
+        if (_configurationLoaded && !_configurationManager.IsReadOnly)
         {
             await SaveConfigurationAsync().ConfigureAwait(false);
         }

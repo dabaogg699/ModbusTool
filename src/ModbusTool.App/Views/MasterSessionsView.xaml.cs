@@ -93,6 +93,24 @@ public partial class MasterSessionsView : UserControl, IAsyncDisposable, INotify
         return true;
     }
 
+    /// <summary>工作区为更高 schema 只读打开时给出可执行提示，并返回 true。</summary>
+    private static bool NotifyIfReadOnly(MasterViewModel viewModel)
+    {
+        if (!viewModel.WorkspaceManager.IsReadOnly)
+        {
+            return false;
+        }
+
+        MessageBox.Show(
+            $"该工作区由更新版本的 ModbusTool 创建（schemaVersion={viewModel.Workspace.SchemaVersion}，当前仅支持 {ModbusCore.Common.SchemaVersionSupport.CurrentVersion}）。\n\n"
+            + "已以只读模式打开：可以查看现有内容，但本次不会保存或覆盖原文件。\n"
+            + "请升级 ModbusTool 到更新版本后再编辑保存。",
+            "工作区为只读模式",
+            MessageBoxButton.OK,
+            MessageBoxImage.Information);
+        return true;
+    }
+
     /// <summary>
     /// 启动加载：命令行指定了工作区则由调用方 OpenWorkspaceAsync 处理；
     /// 否则恢复 last.mbwork，不存在时加载内置默认模板。
@@ -108,6 +126,11 @@ public partial class MasterSessionsView : UserControl, IAsyncDisposable, INotify
         if (!string.IsNullOrWhiteSpace(initialWorkspacePath))
         {
             await session.ViewModel.OpenWorkspaceFileAsync(initialWorkspacePath);
+            if (NotifyIfReadOnly(session.ViewModel))
+            {
+                _lastWorkspaceSaveGate.OnValidationFailed();
+            }
+
             ValidateLoadedWorkspace(session.ViewModel, "命令行工作区");
             return;
         }
@@ -118,6 +141,11 @@ public partial class MasterSessionsView : UserControl, IAsyncDisposable, INotify
             {
                 await session.ViewModel.OpenWorkspaceFileAsync(Services.AppDataPathHelper.LastWorkspaceFile);
                 _lastWorkspaceSaveGate.OnWorkspaceLoadedSuccessfully();
+                if (NotifyIfReadOnly(session.ViewModel))
+                {
+                    _lastWorkspaceSaveGate.OnValidationFailed();
+                }
+
                 ValidateLoadedWorkspace(session.ViewModel, "上次工作区");
                 return;
             }
@@ -174,7 +202,7 @@ public partial class MasterSessionsView : UserControl, IAsyncDisposable, INotify
 
             ModbusTool.App.ViewModels.MasterViewModel? viewModel = _current?.ViewModel
                 ?? _sessions.FirstOrDefault()?.ViewModel;
-            if (viewModel is null)
+            if (viewModel is null || viewModel.WorkspaceManager.IsReadOnly)
             {
                 return;
             }
@@ -218,7 +246,14 @@ public partial class MasterSessionsView : UserControl, IAsyncDisposable, INotify
         }
 
         await session.ViewModel.OpenWorkspaceFileAsync(filePath);
-        _lastWorkspaceSaveGate.OnWorkspaceLoadedSuccessfully();
+        if (NotifyIfReadOnly(session.ViewModel))
+        {
+            _lastWorkspaceSaveGate.OnValidationFailed();
+        }
+        else
+        {
+            _lastWorkspaceSaveGate.OnWorkspaceLoadedSuccessfully();
+        }
     }
 
     public void DuplicateCurrentSession()

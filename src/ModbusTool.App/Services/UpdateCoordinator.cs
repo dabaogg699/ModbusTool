@@ -44,6 +44,15 @@ public sealed class UpdateCoordinator : IDisposable
     /// </summary>
     public async Task<UpdateSettings> LoadSettingsAsync()
     {
+        // 更新设置由更高版本写入时只使用默认值，不改写原文件，避免旧版把新格式当损坏备份后覆盖。
+        int? schemaVersion = TryReadSchemaVersion(SettingsFilePath);
+        if (schemaVersion is > 1)
+        {
+            App.Log.Write(ToolLogLevel.Warning, "更新",
+                $"更新设置由更新版本创建（schemaVersion={schemaVersion}，当前仅支持 1），已使用默认设置且原文件未改动；请升级 ModbusTool 到更新版本。");
+            return new UpdateSettings();
+        }
+
         SafeLoadResult<UpdateSettings> result = await SafeConfigLoader.LoadOrDefaultAsync(
             SettingsFilePath,
             (path, cancellationToken) => new ValueTask<UpdateSettings>(
@@ -75,6 +84,38 @@ public sealed class UpdateCoordinator : IDisposable
     {
         settings.Validate();
         await AtomicFile.WriteAllTextAsync(SettingsFilePath, JsonSerializer.Serialize(settings, SerializerOptions)).ConfigureAwait(true);
+    }
+
+    private static int? TryReadSchemaVersion(string path)
+    {
+        try
+        {
+            if (!File.Exists(path))
+            {
+                return null;
+            }
+
+            using JsonDocument document = JsonDocument.Parse(File.ReadAllText(path));
+            if (document.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                return null;
+            }
+
+            foreach (JsonProperty property in document.RootElement.EnumerateObject())
+            {
+                if (string.Equals(property.Name, "SchemaVersion", StringComparison.OrdinalIgnoreCase)
+                    && property.Value.TryGetInt32(out int version))
+                {
+                    return version;
+                }
+            }
+        }
+        catch (Exception)
+        {
+            // 解析失败交由 SafeConfigLoader 走损坏备份/恢复默认流程。
+        }
+
+        return null;
     }
 
     public Task<UpdateCheckResult> CheckAsync(UpdateSettings settings, CancellationToken cancellationToken = default)

@@ -27,6 +27,9 @@ public sealed class SlaveConfigurationManager
     /// <summary>最近一次加载是否因语义校验失败被拒绝；为 true 时禁止保存，避免默认配置覆盖原文件。</summary>
     public bool LastLoadValidationFailed { get; private set; }
 
+    /// <summary>以只读模式打开（文件由更新版本创建，schemaVersion 高于当前支持）：可查看，禁止保存/覆盖。</summary>
+    public bool IsReadOnly { get; private set; }
+
     public IReadOnlyList<string> LegacyCommunicationHistory { get; private set; } = [];
 
     public void MarkDirty() => IsDirty = true;
@@ -35,6 +38,7 @@ public sealed class SlaveConfigurationManager
     {
         ArgumentGuard.ThrowIfNullOrWhiteSpace(filePath);
         LastLoadValidationFailed = false;
+        IsReadOnly = false;
         string fullPath = Path.GetFullPath(filePath);
         await using FileStream stream = File.OpenRead(fullPath);
         using JsonDocument document = await JsonDocument.ParseAsync(
@@ -50,6 +54,7 @@ public sealed class SlaveConfigurationManager
             LegacySlaveConfiguration legacy = LegacySlaveConfigMigrator.Migrate(document.RootElement, baseDirectory);
             ValidateOnLoad(legacy.Configuration);
             Current = legacy.Configuration;
+            IsReadOnly = false;
             LegacyCommunicationHistory = legacy.CommunicationHistory;
             LegacyImported = true;
             FilePath = null;
@@ -59,8 +64,10 @@ public sealed class SlaveConfigurationManager
         {
             SlaveConfiguration configuration = document.RootElement.Deserialize<SlaveConfiguration>(SerializerOptions)
                 ?? throw new InvalidDataException("从站配置文件为空。");
-            ValidateOnLoad(configuration);
+            bool readOnly = SchemaVersionSupport.IsNewer(configuration.SchemaVersion);
+            ValidateOnLoad(configuration, allowNewerSchema: readOnly);
             Current = configuration;
+            IsReadOnly = readOnly;
             LegacyCommunicationHistory = [];
             LegacyImported = false;
             FilePath = fullPath;
@@ -72,6 +79,12 @@ public sealed class SlaveConfigurationManager
     {
         string? targetPath = filePath ?? FilePath;
         ArgumentGuard.ThrowIfNullOrWhiteSpace(targetPath);
+        if (IsReadOnly)
+        {
+            throw new ConfigValidationException(
+                $"当前从站配置以只读模式打开（该配置由更新版本创建，schemaVersion={Current.SchemaVersion}，当前仅支持 {SchemaVersionSupport.CurrentVersion}）；不能保存或覆盖原文件，请升级 ModbusTool 到更新版本后再保存。");
+        }
+
         if (LastLoadValidationFailed)
         {
             throw new ConfigValidationException(
@@ -117,26 +130,24 @@ public sealed class SlaveConfigurationManager
         LegacyImported = false;
     }
 
-    private void ValidateOnLoad(SlaveConfiguration configuration)
+    private void ValidateOnLoad(SlaveConfiguration configuration, bool allowNewerSchema = false)
     {
         try
         {
-            Validate(configuration);
+            Validate(configuration, allowNewerSchema);
         }
         catch (ConfigValidationException)
         {
             LastLoadValidationFailed = true;
+            IsReadOnly = false;
             throw;
         }
     }
 
-    private static void Validate(SlaveConfiguration configuration)
+    private static void Validate(SlaveConfiguration configuration, bool allowNewerSchema = false)
     {
         ArgumentNullException.ThrowIfNull(configuration);
-        if (configuration.SchemaVersion != 1)
-        {
-            throw new ConfigValidationException($"不支持的从站配置版本 {configuration.SchemaVersion}。");
-        }
+        SchemaVersionSupport.EnsureSupported(configuration.SchemaVersion, "从站配置", allowNewer: allowNewerSchema);
 
         if (configuration.Stations.Count == 0
             || configuration.Stations.Any(station => station.UnitId is 0 or > 247 || string.IsNullOrWhiteSpace(station.DataFilePath))
