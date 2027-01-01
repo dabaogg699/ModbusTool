@@ -108,3 +108,4 @@ v1.2.1 全面功能测试与质量验证 — 原始观测记录（2026-12-27）
 - P3：RELEASE-COPY.txt 改对外公开稿（含扁平命名说明、校验命令、已知限制），内部上传清单独立为 UPLOAD-ASSETS.txt（均不上传）；CHANGELOG Source.zip 措辞统一为“与 git archive HEAD 的共有文件子集逐文件一致（排除 docs/archive）”；停止分发废弃 about.json；CHANGELOG 1.2.1 标题与 version.json released 日期更新为实际发布日 2027-01-01。
 - SOP：补充 U3/U4 临时高版本清单实测方法、prerelease 跳转 latest 说明、Win7 SP1 冒烟口径、prerelease 失败撤回预登记规则、-InstallerOnly 例外。
 - 未纳入（排 v1.2.2/v1.3.0）：manifest kind/urls 建模、便携版数据根目录切换、从站保存恢复出口、多会话保存闸门、变异测试入 CI/Actions SHA 固定/tag 触发。
+- 复测：双目标 Release 0 警告 0 错误，368 项测试通过；publish.ps1 -Installer 在干净提交重打 8 个交付物；verify-release.ps1 在 pwsh 7 与 PS 5.1 均 2600 项检查 0 失败；test-verify-release.ps1 9/9 通过；模拟扁平附件目录 sha256sum -c 全部 OK；Setup-net8 静默安装/卸载 exit 0、无 about.json、ProductVersion=1.2.1+<HEAD>。

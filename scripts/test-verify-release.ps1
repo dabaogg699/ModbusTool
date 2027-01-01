@@ -210,5 +210,5 @@ if ($failed -gt 0) {
     Write-Host "变异测试未通过：$failed 项断言未按预期失败。" -ForegroundColor Red
     exit 1
 }
-Write-Host "变异测试通过：全部 $($results.Count) 项故障均被校验脚本拦截。" -ForegroundColor Green
+Write-Host "变异测试通过：共 $($results.Count) 项结果，基线通过且全部 $($results.Count - 1) 项故障均被校验脚本拦截。" -ForegroundColor Green
 exit 0
