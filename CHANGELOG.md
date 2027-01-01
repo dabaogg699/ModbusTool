@@ -22,6 +22,7 @@
 - 单实例保护（§2.2）：新增 `SingleInstanceGuard`（会话级 `Local\` 命名 Mutex，按程序名 + 当前用户 SID 区分；不使用需要特权的 `Global\`）；主站与从站可同时运行，同一程序重复启动时通过 `WM_COPYDATA` 激活已有主窗口并传递命令行工作区路径（文件关联双击直接打开到现有实例），送达后第二实例静默退出不弹窗；跨完整性级别激活失败时才显示 4 秒自动关闭提示，绝不长期驻留，并提示手动打开未送达的文件。
 - 损坏配置备份轮转（§2.3）：新增 `BackupRetention`，启动时仅清理 `%APPDATA%\ModbusTool\backups\*.corrupt-*`（不触碰用户其他文件），保留最近 20 个且不超过 90 天；排序与过期判断优先使用文件名时间戳（回退 `LastWriteTimeUtc`）；清理结果写入日志，失败仅记 Warning；关于页新增“备份占用”实时显示文件数与占用空间。
 - schemaVersion 兼容承诺与只读兜底（§2.4）：1.2.x 全系列 schemaVersion 恒为 1，新增字段只允许可缺省且有安全默认值；主站工作区/从站配置遇到更高 schemaVersion 时提示“由更新版本创建，请升级 ModbusTool 后打开”，并可解析时以只读模式打开（禁止保存/覆盖/退出快照，原文件字节不变）；更低或非法版本仍按语义非法拒绝；更高版本 `update-settings.json` 使用默认设置且不改写原文件。
+- 发布校验兼容 Linux（`sha256sum -c`）：`SHA256SUMS.txt` 改为显式 LF 换行且无 BOM（此前 Windows `WriteAllLines` 生成 CRLF，GNU coreutils 会把 `\r` 当作文件名一部分导致 8 个文件全部 FAILED）；`RELEASE-COPY.txt`、`UPLOAD-ASSETS.txt` 同步统一 LF；`verify-release.ps1` 增加原始字节不得含 CR 的硬断言；`test-verify-release.ps1` 新增 CRLF 变异（结果共 10 项）；`-InstallerOnly` 补产分支同步改为扁平文件名 + LF。
 
 ### 测试
 

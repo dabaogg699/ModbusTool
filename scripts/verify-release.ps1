@@ -232,6 +232,8 @@ if (Test-Path -LiteralPath $manifestPath) { $actualArtifacts += "update-manifest
 
 $listed = @{}
 if (Test-Path -LiteralPath $hashPath) {
+    $rawSumsBytes = [IO.File]::ReadAllBytes($hashPath)
+    Assert-True ($rawSumsBytes -notcontains [byte]13) "SHA256SUMS.txt 含 CR 换行（Linux sha256sum -c 会失败），必须使用 LF 换行"
     foreach ($line in (Get-Content -LiteralPath $hashPath -Encoding UTF8)) {
         if ([string]::IsNullOrWhiteSpace($line)) { continue }
         if ($line -notmatch '^([0-9a-fA-F]{64})\s+(.+)$') {

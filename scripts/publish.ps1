@@ -25,7 +25,7 @@
     5. 附带 README、LICENSE、version.json 与 docs/help 离线帮助（About 页面信息来自代码常量，不再分发废弃的 about.json）。
     6. 默认仅生成标准 ZIP；指定 -SevenZip 且本机有 7-Zip 时额外生成固实压缩 .7z。
     7. 指定 -Installer 时调用 Inno Setup 生成 net8/net6 两个安装包（需本机已安装 Inno Setup 6）。
-    8. 计算全部交付物 SHA256，写入 publish/SHA256SUMS.txt。
+    8. 计算全部交付物 SHA256，写入 publish/SHA256SUMS.txt（扁平文件名、LF 换行、无 BOM，兼容 Linux sha256sum -c）。
     9. 脚本不修改 version.json；正式发布采用两阶段流程：先在发布提交中登记
        version.json.released 与 CHANGELOG 日期，再在该干净提交上执行本脚本、
        verify-release.ps1、上传并打 tag。未预登记时默认拒绝构建，避免产出无法通过校验的源码包。
@@ -495,13 +495,13 @@ if ($InstallerOnly) {
     foreach ($setupPath in $setupPaths) {
         $hash = Get-FileHash -Path $setupPath -Algorithm SHA256
         $item = Get-Item $setupPath
-        # 与完整发布路径一致：使用相对 publish/ 的路径，保留 Setup/ 分层，保证根目录可直接校验。
-        $relativeName = $item.FullName.Substring($output.Length).TrimStart('\').Replace('\', '/')
-        $hashLines += ("{0}  {1}" -f $hash.Hash.ToLowerInvariant(), $relativeName)
+        # 与完整发布路径一致：只写扁平文件名（GitHub Release 附件无目录前缀），保证同目录可直接校验。
+        $fileName = $item.Name
+        $hashLines += ("{0}  {1}" -f $hash.Hash.ToLowerInvariant(), $fileName)
         Write-Host ("  {0}  {1:N2} MB  {2}" -f $item.Name, ($item.Length / 1MB), $hash.Hash.ToLowerInvariant())
     }
 
-    [IO.File]::WriteAllLines($hashFile, ($hashLines | Sort-Object { ($_ -split '\s{2}', 2)[1] }), $utf8)
+    [IO.File]::WriteAllText($hashFile, ((($hashLines | Sort-Object { ($_ -split '\s{2}', 2)[1] }) -join "`n") + "`n"), $utf8)
 
     # 安装包就绪后重建更新清单（默认通道指向 Setup-net8），并同步其 SHA256SUMS 条目。
     $manifestPath = Write-UpdateManifest -OutputDirectory $output -ReleaseVersion $Version -Notes "详见 https://github.com/dabaogg699/ModbusTool/releases/tag/v$Version"
@@ -509,7 +509,7 @@ if ($InstallerOnly) {
         $hashLines = @($hashLines | Where-Object { $_ -notmatch '\s+update-manifest\.json$' })
         $manifestHash = Get-FileHash -Path $manifestPath -Algorithm SHA256
         $hashLines += ("{0}  {1}" -f $manifestHash.Hash.ToLowerInvariant(), "update-manifest.json")
-        [IO.File]::WriteAllLines($hashFile, ($hashLines | Sort-Object { ($_ -split '\s{2}', 2)[1] }), $utf8)
+        [IO.File]::WriteAllText($hashFile, ((($hashLines | Sort-Object { ($_ -split '\s{2}', 2)[1] }) -join "`n") + "`n"), $utf8)
     }
 
     # 补产安装包后同步 Release 文案，加入 Setup 段，避免文案与实际产物不一致。
@@ -523,7 +523,7 @@ if ($InstallerOnly) {
                 $setupLines.Add("- ModbusTool-v$Version-Setup-$($variant.ShortName).exe｜适用于 $($variant.TargetOs)，需要 $($variant.RuntimeName)")
             }
             $setupLines.Add("")
-            [IO.File]::WriteAllLines($releaseCopy, ($setupLines + $releaseLines), $utf8)
+            [IO.File]::WriteAllText($releaseCopy, ((($setupLines + $releaseLines) -join "`n") + "`n"), $utf8)
         }
     }
     else {
@@ -549,7 +549,7 @@ if ($InstallerOnly) {
             $releaseLines.Add("")
         }
         $releaseLines.Add("校验文件：SHA256SUMS.txt")
-        [IO.File]::WriteAllLines($releaseCopy, $releaseLines, $utf8)
+        [IO.File]::WriteAllText($releaseCopy, (($releaseLines -join "`n") + "`n"), $utf8)
     }
 
     Write-Host "安装包补产完成，未修改 version.json。"
@@ -749,7 +749,7 @@ if ($artifacts.Count -gt 0) {
     }
 
     $hashFile = Join-Path $output "SHA256SUMS.txt"
-    [IO.File]::WriteAllLines($hashFile, $hashLines, $utf8)
+    [IO.File]::WriteAllText($hashFile, (($hashLines -join "`n") + "`n"), $utf8)
     Write-Host "校验文件：$hashFile"
 
     # Release 展示文案：按安装版/免安装版分组，含适用系统与运行时依赖，发布时直接复制。
@@ -798,7 +798,7 @@ if ($artifacts.Count -gt 0) {
     $releaseNoteLines.Add("- fd 免安装包需安装对应主版本的 .NET Desktop Runtime；sc 免安装包自带运行时，无需预装。")
 
     $releaseNoteFile = Join-Path $output "RELEASE-COPY.txt"
-    [IO.File]::WriteAllLines($releaseNoteFile, $releaseNoteLines, $utf8)
+    [IO.File]::WriteAllText($releaseNoteFile, (($releaseNoteLines -join "`n") + "`n"), $utf8)
     Write-Host "Release 文案：$releaseNoteFile"
 
     # 内部上传清单独立成文件，不混入对外 Release Notes；该文件与 RELEASE-COPY.txt 均不上传为 Release 资产。
@@ -810,7 +810,7 @@ if ($artifacts.Count -gt 0) {
     $uploadLines.Add("SHA256SUMS.txt")
     $uploadLines.Add("# 说明：RELEASE-COPY.txt 与 UPLOAD-ASSETS.txt 均为内部文件，不作为 Release 资产上传。")
     $uploadFile = Join-Path $output "UPLOAD-ASSETS.txt"
-    [IO.File]::WriteAllLines($uploadFile, $uploadLines, $utf8)
+    [IO.File]::WriteAllText($uploadFile, (($uploadLines -join "`n") + "`n"), $utf8)
     Write-Host "内部上传清单：$uploadFile"
 }
 
