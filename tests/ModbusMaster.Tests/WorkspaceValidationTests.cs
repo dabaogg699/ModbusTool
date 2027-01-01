@@ -252,6 +252,49 @@ public sealed class WorkspaceValidationTests
         }
     }
 
+    [Fact]
+    public async Task NewerSchemaWorkspaceLoadsReadOnlyAndRefusesSave()
+    {
+        // §2.4：更高 schemaVersion 由更新版本创建，只读打开且绝不覆盖原文件。
+        string path = TempWorkspacePath();
+        string snapshotPath = path + ".last";
+        try
+        {
+            MasterWorkspaceManager writer = new();
+            writer.New("新版本工作区");
+            writer.Current.Devices.Add(CreateValidDevice());
+            await writer.SaveAsync(path);
+            string original = (await File.ReadAllTextAsync(path))
+                .Replace("\"SchemaVersion\": 1", "\"SchemaVersion\": 2", StringComparison.Ordinal);
+            Assert.Contains("\"SchemaVersion\": 2", original);
+            await File.WriteAllTextAsync(path, original);
+
+            MasterWorkspaceManager manager = new();
+            await manager.LoadAsync(path);
+            Assert.True(manager.IsReadOnly);
+            Assert.Equal(2, manager.Current.SchemaVersion);
+            Assert.Single(manager.BuildPollSchedules());
+
+            ConfigValidationException saveException = await Assert.ThrowsAsync<ConfigValidationException>(
+                () => manager.SaveAsync(path).AsTask());
+            Assert.Contains("只读模式", saveException.Message);
+            Assert.Contains("升级", saveException.Message);
+            ConfigValidationException snapshotException = await Assert.ThrowsAsync<ConfigValidationException>(
+                () => manager.WriteSnapshotAsync(snapshotPath).AsTask());
+            Assert.Contains("只读模式", snapshotException.Message);
+
+            Assert.Equal(original, await File.ReadAllTextAsync(path));
+            Assert.False(File.Exists(snapshotPath));
+            manager.MarkDirty();
+            Assert.False(manager.IsDirty);
+        }
+        finally
+        {
+            DeleteIfExists(path);
+            DeleteIfExists(snapshotPath);
+        }
+    }
+
     private static MasterDevice CreateValidDevice() => new()
     {
         Name = "站1",

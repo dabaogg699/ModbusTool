@@ -1,11 +1,17 @@
 {
-  "current": "1.2.1",
+  "current": "1.2.2",
   "released": [
+    {
+      "version": "1.2.2",
+      "date": "2027-01-01",
+      "type": "patch",
+      "summary": "长期稳定版：崩溃日志同步落盘、同程序单实例、backups 保留策略、schema 只读兜底"
+    },
     {
       "version": "1.2.1",
       "date": "2027-01-01",
       "type": "minor",
-      "summary": "见 CHANGELOG.md"
+      "summary": "未单独发布，变更并入 1.2.2"
     },
     {
       "version": "1.1.9",

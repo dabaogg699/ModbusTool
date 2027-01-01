@@ -14,6 +14,7 @@ public sealed class RollingFileLogService : IAsyncDisposable
     private readonly string _directory;
     private readonly string _filePrefix;
     private readonly Task _worker;
+    private readonly Timer _flushTimer;
     private int _disposed;
     private int _retainedFileCount;
     private long _maxFileSizeBytes;
@@ -44,6 +45,12 @@ public sealed class RollingFileLogService : IAsyncDisposable
             AllowSynchronousContinuations = false
         });
         _worker = Task.Run(ProcessAsync);
+        // 时间驱动刷盘：即使没有新日志，也每 2 秒把已缓冲内容写入磁盘，降低强杀/断电丢日志窗口。
+        _flushTimer = new Timer(
+            _ => RequestPeriodicFlush(),
+            null,
+            TimeSpan.FromSeconds(2),
+            TimeSpan.FromSeconds(2));
     }
 
     public event Action<ToolLogEntry>? EntryWritten;
@@ -140,6 +147,29 @@ public sealed class RollingFileLogService : IAsyncDisposable
         await request.Completion!.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// 同步等待队列落盘（带超时，绝不抛出）：供崩溃/未处理异常兜底路径使用，
+    /// 确保进程终止前关键异常日志已写入磁盘。
+    /// </summary>
+    public bool TryFlush(TimeSpan timeout)
+    {
+        if (timeout <= TimeSpan.Zero || Volatile.Read(ref _disposed) != 0)
+        {
+            return false;
+        }
+
+        try
+        {
+            using CancellationTokenSource cancellation = new(timeout);
+            FlushAsync(cancellation.Token).GetAwaiter().GetResult();
+            return true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
     public async ValueTask DisposeAsync()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0)
@@ -147,8 +177,20 @@ public sealed class RollingFileLogService : IAsyncDisposable
             return;
         }
 
+        _flushTimer.Dispose();
         _channel.Writer.TryComplete();
         await _worker.ConfigureAwait(false);
+    }
+
+    private void RequestPeriodicFlush()
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            return;
+        }
+
+        // 队列满时放弃本次周期刷盘，下一次或后续写入仍会刷盘，绝不能阻塞定时器线程。
+        _channel.Writer.TryWrite(LogRequest.CreateFlush());
     }
 
     private async Task ProcessAsync()
@@ -218,6 +260,12 @@ public sealed class RollingFileLogService : IAsyncDisposable
 
                     await writer.WriteAsync(text).ConfigureAwait(false);
                     currentLength += byteCount;
+                    if (request.Entry.Level is ToolLogLevel.Warning or ToolLogLevel.Error)
+                    {
+                        // Warning/Error 立即刷盘，确保异常现场在强杀/断电前已落盘。
+                        await writer.FlushAsync().ConfigureAwait(false);
+                    }
+
                     LastError = null;
                 }
                 catch (Exception exception)

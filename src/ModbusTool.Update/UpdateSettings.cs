@@ -53,7 +53,8 @@ public sealed class UpdateSettings
     {
         if (SchemaVersion != 1)
         {
-            throw new InvalidDataException($"不支持的更新设置版本 {SchemaVersion}。");
+            throw new InvalidDataException(
+                $"该更新设置由更新版本创建（schemaVersion={SchemaVersion}，当前仅支持 1）；请升级 ModbusTool 到更新版本。");
         }
 
         if (!string.IsNullOrWhiteSpace(ManifestUrl))

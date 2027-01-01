@@ -36,6 +36,34 @@ public partial class MasterWindow : Window
         Closed += (_, _) => _statusTimer.Stop();
     }
 
+    /// <summary>第二实例（如文件关联双击）传入工作区路径时，在已运行窗口异步打开，不阻塞消息处理。</summary>
+    public void OpenWorkspaceFromExternal(string? filePath)
+    {
+        if (string.IsNullOrWhiteSpace(filePath))
+        {
+            return;
+        }
+
+        Dispatcher.BeginInvoke(new Action(async () =>
+        {
+            try
+            {
+                if (!System.IO.File.Exists(filePath))
+                {
+                    ToolApp.Log.Write(ToolLogLevel.Warning, "主站.操作", $"第二实例请求打开的工作区不存在：{filePath}");
+                    return;
+                }
+
+                await MasterSessionsControl.OpenWorkspaceAsync(filePath);
+            }
+            catch (Exception exception)
+            {
+                ToolApp.Log.Write(ToolLogLevel.Error, "主站.操作", "打开第二实例传入的工作区失败", exception);
+                MessageBox.Show(this, exception.Message, "打开工作区失败", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }));
+    }
+
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
         MasterSessionsControl.CurrentViewChanged += OnCurrentViewChanged;

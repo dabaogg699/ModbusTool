@@ -244,6 +244,82 @@ public sealed class RollingFileLogServiceTests
         }
     }
 
+    [Fact]
+    public async Task TryFlushWritesCriticalEntryBeforeDispose()
+    {
+        // §2.1：崩溃兜底路径写入后立即同步 Flush，进程终止前日志必须已落盘。
+        string directory = CreateTemporaryDirectory();
+        try
+        {
+            DateTimeOffset timestamp = DateTimeOffset.Now;
+            await using (RollingFileLogService service = new(directory))
+            {
+                service.Write(
+                    ToolLogLevel.Error,
+                    "系统",
+                    "应用程序域未处理异常",
+                    new InvalidOperationException("崩溃原因测试"),
+                    timestamp);
+
+                Assert.True(service.TryFlush(TimeSpan.FromSeconds(2)));
+
+                string path = Path.Combine(directory, $"ModbusTool-{timestamp:yyyy-MM-dd}.log");
+                Assert.True(File.Exists(path));
+                using (FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                using (StreamReader reader = new(stream))
+                {
+                    string content = await reader.ReadToEndAsync();
+                    Assert.Contains("应用程序域未处理异常", content);
+                    Assert.Contains("崩溃原因测试", content);
+                }
+            }
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
+    public async Task PeriodicFlushWritesInformationEntryWithoutDispose()
+    {
+        // §2.1：正常运行期间不 Dispose，2 秒时间驱动刷盘也必须让日志落盘（防强杀/断电全空）。
+        string directory = CreateTemporaryDirectory();
+        try
+        {
+            DateTimeOffset timestamp = DateTimeOffset.Now;
+            string path = Path.Combine(directory, $"ModbusTool-{timestamp:yyyy-MM-dd}.log");
+            await using (RollingFileLogService service = new(directory))
+            {
+                service.Write(ToolLogLevel.Information, "系统", "周期刷盘测试", timestamp: timestamp);
+                bool persisted = false;
+                for (int attempt = 0; attempt < 30; attempt++)
+                {
+                    await Task.Delay(200);
+                    if (!File.Exists(path))
+                    {
+                        continue;
+                    }
+
+                    using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                    using StreamReader reader = new(stream);
+                    string content = await reader.ReadToEndAsync();
+                    if (content.Contains("周期刷盘测试", StringComparison.Ordinal))
+                    {
+                        persisted = true;
+                        break;
+                    }
+                }
+
+                Assert.True(persisted, "未在等待时间内观察到周期刷盘落盘的日志内容");
+            }
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
     private static string CreateTemporaryDirectory()
     {
         string path = Path.Combine(Path.GetTempPath(), $"modbus-log-{Guid.NewGuid():N}");

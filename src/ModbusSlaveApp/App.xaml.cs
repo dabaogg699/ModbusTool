@@ -16,6 +16,7 @@ public partial class App : Application
         base.OnStartup(e);
         SlaveWindow window = new();
         MainWindow = window;
+        AppHost.EnableActivationHandling(window, "ModbusSlave");
         window.Show();
     }
 

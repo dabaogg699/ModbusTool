@@ -317,10 +317,29 @@ public sealed class MasterViewModel : ObservableObject, IAsyncDisposable
 
         await _workspaceManager.LoadAsync(filePath).ConfigureAwait(true);
         ReloadWorkspace();
-        StatusMessage = _workspaceManager.ImportedLegacyConfiguration is not null
-            ? $"已迁移 {ImportedWorkspaces.Count} 个旧工作区；原 config.txt 不会被覆盖"
-            : $"已打开 {WorkspaceFilePath}";
-        App.Log.Write(ToolLogLevel.Information, "主站.操作", StatusMessage);
+        if (_workspaceManager.ImportedLegacyConfiguration is not null)
+        {
+            StatusMessage = $"已迁移 {ImportedWorkspaces.Count} 个旧工作区；原 config.txt 不会被覆盖";
+            App.Log.Write(ToolLogLevel.Information, "主站.操作", StatusMessage);
+        }
+        else
+        {
+            StatusMessage = BuildOpenedWorkspaceStatus($"已打开 {WorkspaceFilePath}");
+        }
+    }
+
+    private string BuildOpenedWorkspaceStatus(string normalMessage)
+    {
+        if (!_workspaceManager.IsReadOnly)
+        {
+            App.Log.Write(ToolLogLevel.Information, "主站.操作", normalMessage);
+            return normalMessage;
+        }
+
+        string readOnlyMessage =
+            $"只读模式：该工作区由更新版本创建（schemaVersion={Workspace.SchemaVersion}，当前仅支持 {SchemaVersionSupport.CurrentVersion}），原文件未改动且不会保存；请升级 ModbusTool 到更新版本后再编辑保存。";
+        App.Log.Write(ToolLogLevel.Warning, "主站.操作", readOnlyMessage);
+        return readOnlyMessage;
     }
 
     public MasterWorkspace CloneWorkspace() => _workspaceManager.CloneCurrent();
@@ -883,10 +902,15 @@ public sealed class MasterViewModel : ObservableObject, IAsyncDisposable
 
         await _workspaceManager.LoadAsync(dialog.FileName).ConfigureAwait(true);
         ReloadWorkspace();
-        StatusMessage = _workspaceManager.ImportedLegacyConfiguration is not null
-            ? $"已迁移 {ImportedWorkspaces.Count} 个旧工作区；原 config.txt 不会被覆盖，请保存为新版 JSON"
-            : $"已打开 {WorkspaceFilePath}";
-        App.Log.Write(ToolLogLevel.Information, "主站.操作", StatusMessage);
+        if (_workspaceManager.ImportedLegacyConfiguration is not null)
+        {
+            StatusMessage = $"已迁移 {ImportedWorkspaces.Count} 个旧工作区；原 config.txt 不会被覆盖，请保存为新版 JSON";
+            App.Log.Write(ToolLogLevel.Information, "主站.操作", StatusMessage);
+        }
+        else
+        {
+            StatusMessage = BuildOpenedWorkspaceStatus($"已打开 {WorkspaceFilePath}");
+        }
     }
 
     private async Task SaveWorkspaceAsync(bool saveAs)
@@ -964,8 +988,7 @@ public sealed class MasterViewModel : ObservableObject, IAsyncDisposable
         await _workspaceManager.LoadAsync(dialog.FileName).ConfigureAwait(true);
         _workspaceManager.LoadModel(_workspaceManager.Current);
         ReloadWorkspace();
-        StatusMessage = $"已从模板新建会话：{Workspace.Name}；保存时另选工作区文件";
-        App.Log.Write(ToolLogLevel.Information, "主站.操作", StatusMessage);
+        StatusMessage = BuildOpenedWorkspaceStatus($"已从模板新建会话：{Workspace.Name}；保存时另选工作区文件");
     }
 
     private bool ConfirmDiscardChanges()    {
